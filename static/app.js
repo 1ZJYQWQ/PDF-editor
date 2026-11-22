@@ -988,6 +988,13 @@ function buildTextLayer(rec, textContent, viewport) {
   const measureCtx = (rec._measureCanvas ||= document.createElement('canvas')).getContext('2d');
   const frag = document.createDocumentFragment();
 
+  const FAMILY = {
+    'sans-serif': '"Arial", "Helvetica", sans-serif',
+    'serif': '"Times New Roman", "Nimbus Roman", serif',
+    'monospace': '"Courier New", "Nimbus Mono PS", monospace',
+  };
+  const styles = textContent.styles || {};
+
   for (const item of textContent.items) {
     if (!item.str) continue;
 
@@ -1002,20 +1009,37 @@ function buildTextLayer(rec, textContent, viewport) {
     span.style.left = tx[4] + 'px';
     span.style.top = (tx[5] - fontHeight) + 'px';
     span.style.fontSize = fontHeight + 'px';
-    span.style.fontFamily = 'sans-serif';
+    const st = styles[item.fontName];
+    const family = FAMILY[st && st.fontFamily] || FAMILY['sans-serif'];
+    span.style.fontFamily = family;
 
     const targetW = item.width * viewport.scale;
 
     const isBlank = !item.str.trim();
     if (fontHeight > 0 && targetW > 0 && !isBlank) {
-      measureCtx.font = `${fontHeight}px sans-serif`;
+      measureCtx.font = `${fontHeight}px ${family}`;
       const naturalW = measureCtx.measureText(item.str).width;
       if (naturalW > 0.01) {
-        const ratio = targetW / naturalW;
 
-        if (Math.abs(ratio - 1) > 0.01) {
-          span.style.transformOrigin = '0 0';
-          span.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        const diff = targetW - naturalW;
+        let perSpace = 0;
+        if (diff > 0.5) {
+          const spaceW = measureCtx.measureText(' ').width || fontHeight * 0.25;
+          const spaces = (item.str.match(/ /g) || []).length;
+          const k = spaceW > 0.01 ? diff / spaceW : 0;
+          if (spaces > 0 && k > 0.5 && Math.abs(k - Math.round(k)) < 0.34) {
+            perSpace = diff / spaces;
+          }
+        }
+        if (perSpace > 0.3) {
+          span.style.wordSpacing = perSpace.toFixed(2) + 'px';
+        } else {
+          const ratio = targetW / naturalW;
+
+          if (Math.abs(ratio - 1) > 0.01) {
+            span.style.transformOrigin = '0 0';
+            span.style.transform = `scaleX(${ratio.toFixed(4)})`;
+          }
         }
       }
     }

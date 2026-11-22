@@ -1084,6 +1084,47 @@ body.dark .obj-bar { background: #3f3f47; }
   color: #fff;
 }
 
+.ob-align {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding-right: 3px;
+  margin-right: 3px;
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.ob-align[hidden] { display: none; }
+
+.ob-btn.ic {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ob-btn.ic svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ob-btn.ic svg rect { fill: currentColor; stroke: none; }
+
+.marquee {
+  position: fixed;
+  z-index: 58;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  background: rgba(59, 130, 246, 0.12);
+  border-radius: 2px;
+}
+
 @keyframes popIn {
   from { opacity: 0; transform: translateY(4px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }

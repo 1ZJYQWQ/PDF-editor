@@ -21,6 +21,8 @@ import {
   undoEdit, redoEdit, copySelected, pasteObject, duplicateSelected,
   setStageUndoHandler, setStagePresent, redactCount, dropTableRow,
   insertTableRow, insertImageFile, currentPdfBytes, replaceCount,
+  isSelected, setSelection, toggleSelection, clearSelection, selectedObjects,
+  objectBox, alignDeltas, distributeDeltas, applyDeltas,
 } from '/static/edit.js';
 import { beginInlineEdit, closeInlineEdit, isInlineEditing }
   from '/static/textedit.js';
@@ -1805,6 +1807,71 @@ let objBarId = null;
 
 const MOVE_THRESHOLD = 3;
 
+let marquee = null;
+
+function objectScreenRect(o, rec) {
+  const b = objectBox(o);
+  if (!b) return null;
+  const r = rec.wrap.getBoundingClientRect();
+  const ps = pageSize(o.page);
+  if (!(ps.width > 0) || !(ps.height > 0)) return null;
+  return {
+    left: r.left + (b.x0 / ps.width) * r.width,
+    right: r.left + (b.x1 / ps.width) * r.width,
+    top: r.top + (1 - b.y1 / ps.height) * r.height,
+    bottom: r.top + (1 - b.y0 / ps.height) * r.height,
+  };
+}
+
+function finishMarquee(e) {
+  const m = marquee;
+  marquee = null;
+  if (m && m.el) m.el.remove();
+  if (!m || !m.moved) return;
+
+  const x0 = Math.min(m.startX, e.clientX);
+  const x1 = Math.max(m.startX, e.clientX);
+  const y0 = Math.min(m.startY, e.clientY);
+  const y1 = Math.max(m.startY, e.clientY);
+
+  const hits = [];
+  for (const o of editState.objects) {
+    if (o.page !== m.rec.num) continue;
+    const b = objectScreenRect(o, m.rec);
+    if (!b) continue;
+    if (b.right < x0 || b.left > x1 || b.bottom < y0 || b.top > y1) continue;
+    hits.push(o.id);
+  }
+  setSelection(hits);
+  repaintEdits();
+  const first = hits.length
+    ? editState.objects.find(o => o.id === hits[hits.length - 1]) : null;
+  if (first) showObjBar(m.rec, first);
+  else hideObjBar();
+}
+
+function updateMarquee(e) {
+  const m = marquee;
+  if (!m) return;
+  const dx = Math.abs(e.clientX - m.startX);
+  const dy = Math.abs(e.clientY - m.startY);
+  if (!m.moved) {
+    if (dx < 4 && dy < 4) return;
+    m.moved = true;
+    const el = document.createElement('div');
+    el.className = 'marquee';
+    document.body.appendChild(el);
+    m.el = el;
+    hideObjBar();
+  }
+  const left = Math.min(m.startX, e.clientX);
+  const top = Math.min(m.startY, e.clientY);
+  m.el.style.left = left + 'px';
+  m.el.style.top = top + 'px';
+  m.el.style.width = dx + 'px';
+  m.el.style.height = dy + 'px';
+}
+
 function pageAt(clientX, clientY) {
   for (const rec of state.pages) {
     const r = rec.wrap.getBoundingClientRect();
@@ -1825,13 +1892,36 @@ function showObjBar(rec, obj) {
   const names = { whiteout: t('涂白块'), text: t('文字'), rect: t('矩形'),
                   ellipse: t('椭圆'), line: t('直线'), replace: t('替换文字'),
                   image: t('图片') };
-  if (els.objBarName) els.objBarName.textContent = names[obj.kind] || t('对象');
+
+  const multi = editState.selectedIds.length > 1;
+  if (els.objBarName) {
+    els.objBarName.textContent = multi
+      ? t('{n} 个对象', { n: editState.selectedIds.length })
+      : (names[obj.kind] || t('对象'));
+  }
+
+  if (els.objBarAlign) els.objBarAlign.hidden = !multi;
+  if (els.objBarFront) els.objBarFront.hidden = multi;
+  if (els.objBarBack) els.objBarBack.hidden = multi;
   objBarId = obj.id;
 
   const r = rec.wrap.getBoundingClientRect();
-  const ps = pageSize(obj.page);
-  const p = pdfToNorm(obj.x, obj.y, obj.w || 0, obj.h || 0,
-                      ps.width, ps.height);
+
+  let p = null;
+  if (multi) {
+    const boxes = selectedObjects()
+      .filter(o => o.page === obj.page)
+      .map(o => objectBox(o)).filter(Boolean);
+    if (boxes.length) {
+      const x0 = Math.min(...boxes.map(b => b.x0));
+      const x1 = Math.max(...boxes.map(b => b.x1));
+      const y1 = Math.max(...boxes.map(b => b.y1));
+      p = pdfToNorm(obj.page, (x0 + x1) / 2, y1, 0, 0);
+    }
+  }
+  if (!p) {
+    p = pdfToNorm(obj.page, obj.x, obj.y, obj.w || 0, obj.h || 0);
+  }
   const anchorLeft = r.left + p.x * r.width;
   const anchorTop = r.top + p.y * r.height;
 
@@ -1843,7 +1933,7 @@ function showObjBar(rec, obj) {
   const bw = bar.offsetWidth || 180;
   const bh = bar.offsetHeight || 30;
 
-  let left = anchorLeft - vr.left + sx;
+  let left = anchorLeft - vr.left + sx - bw / 2;
   left = Math.min(Math.max(left, sx + 6),
                   sx + Math.max(6, vr.width - bw - 6));
 
@@ -1855,6 +1945,14 @@ function showObjBar(rec, obj) {
 
   bar.style.left = left + 'px';
   bar.style.top = top + 'px';
+}
+
+function refreshObjBar() {
+  const o = editState.objects.find(x => x.id === editState.selectedId);
+  if (!o) { hideObjBar(); return; }
+  const rec = state.pages.find(p => p.num === o.page);
+  if (rec) showObjBar(rec, o);
+  else hideObjBar();
 }
 
 function hideObjBar() {
@@ -1939,26 +2037,53 @@ function onEditMouseDown(e) {
 
   if (tool === 'select') {
     const obj = hitTest(rec, e.clientX, e.clientY);
-    editState.selectedId = obj ? obj.id : null;
-    repaintEdits();
-    showObjBar(rec, obj);
-    if (obj) {
-      const r = rec.wrap.getBoundingClientRect();
-      const ps = pageSize(rec.num);
-      moveState = {
-        id: obj.id,
+
+    if (obj && e.shiftKey) {
+      toggleSelection(obj.id);
+      repaintEdits();
+      showObjBar(rec, obj);
+      return;
+    }
+
+    if (!obj) {
+      clearSelection();
+      repaintEdits();
+      hideObjBar();
+      marquee = {
         rec,
         startX: e.clientX,
         startY: e.clientY,
-
-        orig: { x: obj.x, y: obj.y, x2: obj.x2, y2: obj.y2 },
-        rw: r.width,
-        rh: r.height,
-        pw: ps.width,
-        ph: ps.height,
+        box: rec.wrap.getBoundingClientRect(),
+        el: null,
         moved: false,
       };
+      return;
     }
+
+    if (!isSelected(obj.id)) setSelection([obj.id]);
+    else editState.selectedId = obj.id;
+
+    repaintEdits();
+    showObjBar(rec, obj);
+
+    const r = rec.wrap.getBoundingClientRect();
+    const ps = pageSize(rec.num);
+
+    const group = selectedObjects().map(o => ({
+      id: o.id, ox: o.x, oy: o.y, ox2: o.x2, oy2: o.y2,
+    }));
+    moveState = {
+      id: obj.id,
+      rec,
+      startX: e.clientX,
+      startY: e.clientY,
+      group,
+      rw: r.width,
+      rh: r.height,
+      pw: ps.width,
+      ph: ps.height,
+      moved: false,
+    };
     return;
   }
 
@@ -1995,7 +2120,11 @@ function dragMoveObject(e) {
   }
 
   const d = dragDeltaToPdf(dxs, dys, st.rw, st.rh, st.pw, st.ph);
-  updateObject(st.id, movedPosition(st.orig, d));
+
+  for (const g of st.group) {
+    updateObject(g.id, movedPosition(
+      { x: g.ox, y: g.oy, x2: g.ox2, y2: g.oy2 }, d));
+  }
 }
 
 function dragResizeObject(e) {
@@ -2009,6 +2138,7 @@ function dragResizeObject(e) {
 }
 
 function onEditMouseMove(e) {
+  if (marquee) { updateMarquee(e); return; }
   if (resizeState) { dragResizeObject(e); return; }
   if (moveState) { dragMoveObject(e); return; }
   if (!dragState) return;
@@ -2043,6 +2173,7 @@ function onEditMouseMove(e) {
 }
 
 function onEditMouseUp(e) {
+  if (marquee) { finishMarquee(e); return; }
 
   if (resizeState) {
     const st = resizeState;
@@ -2095,7 +2226,8 @@ function onEditMouseUp(e) {
   const created = addObject(obj);
 
   setTool('select');
-  editState.selectedId = created.id;
+
+  setSelection([created.id]);
   showObjBar(rec, created);
   repaintEdits();
 
@@ -3554,9 +3686,15 @@ function bindToolbar() {
   if (els.objBarDel) {
     els.objBarDel.addEventListener('click', () => {
       if (objBarId == null) return;
-      removeObject(objBarId);
+
+      const ids = editState.selectedIds.length > 1
+        ? editState.selectedIds.slice() : [objBarId];
+      for (const id of ids) removeObject(id);
+      clearSelection();
+      repaintEdits();
       hideObjBar();
-      toast(t('已删除对象'), 1100);
+      toast(ids.length > 1 ? t('已删除 {n} 个对象', { n: ids.length })
+                           : t('已删除对象'), 1100);
     });
   }
   if (els.objBarFront) {
@@ -3583,6 +3721,48 @@ function bindToolbar() {
         toast(t('已置底'), 900);
       }
     });
+  }
+
+  const runAlign = (mode) => {
+    const items = selectedObjects()
+      .map(o => ({ id: o.id, box: objectBox(o) }))
+      .filter(it => it.box);
+    if (items.length < 2) {
+      toast(t('至少选中两个对象才能对齐'), 1600);
+      return;
+    }
+    const moved = applyDeltas(alignDeltas(items, mode));
+    refreshObjBar();
+    toast(moved ? t('已对齐 {n} 个对象', { n: moved }) : t('已经对齐了'), 1100);
+  };
+
+  const runDistribute = (axis) => {
+    const items = selectedObjects()
+      .map(o => ({ id: o.id, box: objectBox(o) }))
+      .filter(it => it.box);
+    if (items.length < 3) {
+      toast(t('等距分布至少需要 3 个对象'), 1700);
+      return;
+    }
+    const moved = applyDeltas(distributeDeltas(items, axis));
+    refreshObjBar();
+    toast(moved ? t('已等距分布 {n} 个对象', { n: moved })
+                : t('已经是等距的'), 1200);
+  };
+
+  const alignBtns = [
+    ['obAlignLeft', 'left'], ['obAlignHCenter', 'hcenter'],
+    ['obAlignRight', 'right'], ['obAlignTop', 'top'],
+    ['obAlignVCenter', 'vcenter'], ['obAlignBottom', 'bottom'],
+  ];
+  for (const [id, mode] of alignBtns) {
+    if (els[id]) els[id].addEventListener('click', () => runAlign(mode));
+  }
+  if (els.obDistributeH) {
+    els.obDistributeH.addEventListener('click', () => runDistribute('x'));
+  }
+  if (els.obDistributeV) {
+    els.obDistributeV.addEventListener('click', () => runDistribute('y'));
   }
 
   els.btnSidebar.addEventListener('click', () => {
@@ -3922,6 +4102,9 @@ function cacheAllEls() {
     'editSaveHint', 'pagePanel', 'pageListBody',
     'textPop', 'tipText', 'tipSize', 'tipCancel', 'tipOk',
     'objBar', 'objBarName', 'objBarFront', 'objBarBack', 'objBarDel',
+    'objBarAlign', 'obAlignLeft', 'obAlignHCenter', 'obAlignRight',
+    'obAlignTop', 'obAlignVCenter', 'obAlignBottom',
+    'obDistributeH', 'obDistributeV',
 
     'btnRedactPdf', 'redactCount', 'redactConfirm', 'redactConfirmStats',
     'redactCancel', 'redactOk',

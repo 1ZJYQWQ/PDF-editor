@@ -585,4 +585,21 @@ export default {
   '权限口令太长：最多 {max} 字节':
     'Owner password is too long: at most {max} bytes',
   '，已加密（{v}）': ', encrypted ({v})',
+
+  '{n} 个对象': '{n} objects',
+  '已删除 {n} 个对象': 'Deleted {n} objects',
+  '至少选中两个对象才能对齐': 'Select at least two objects to align',
+  '已对齐 {n} 个对象': 'Aligned {n} objects',
+  '已经对齐了': 'Already aligned',
+  '等距分布至少需要 3 个对象': 'Even distribution needs at least 3 objects',
+  '已等距分布 {n} 个对象': 'Distributed {n} objects evenly',
+  '已经是等距的': 'Already evenly spaced',
+  '左对齐': 'Align left',
+  '水平居中': 'Align center',
+  '右对齐': 'Align right',
+  '顶端对齐': 'Align top',
+  '垂直居中': 'Align middle',
+  '底端对齐': 'Align bottom',
+  '水平等距分布（需 3 个以上）': 'Distribute horizontally (3+)',
+  '垂直等距分布（需 3 个以上）': 'Distribute vertically (3+)',
 };

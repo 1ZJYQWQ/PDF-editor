@@ -26,6 +26,8 @@ export const editState = {
   },
   pageInfo: [],
   selectedId: null,
+
+  selectedIds: [],
   dirty: false,
   tempShape: null,
 
@@ -43,6 +45,144 @@ let deps = {
 
 export function bindEditHelpers(inject) {
   deps = { ...deps, ...inject };
+}
+
+export function isSelected(id) {
+  return editState.selectedIds.indexOf(id) >= 0;
+}
+
+export function setSelection(ids) {
+  const list = [];
+  for (const id of (ids || [])) {
+    if (id && list.indexOf(id) < 0) list.push(id);
+  }
+  editState.selectedIds = list;
+  editState.selectedId = list.length ? list[list.length - 1] : null;
+  return list;
+}
+
+export function toggleSelection(id) {
+  const at = editState.selectedIds.indexOf(id);
+  if (at >= 0) editState.selectedIds.splice(at, 1);
+  else editState.selectedIds.push(id);
+  const left = editState.selectedIds;
+  editState.selectedId = left.length ? left[left.length - 1] : null;
+  return editState.selectedIds.slice();
+}
+
+export function clearSelection() {
+  editState.selectedIds = [];
+  editState.selectedId = null;
+}
+
+export function selectedObjects() {
+  const out = [];
+  for (const id of editState.selectedIds) {
+    const o = editState.objects.find(x => x.id === id);
+    if (o) out.push(o);
+  }
+  return out;
+}
+
+export function objectBox(o) {
+  const ps = pageSize(o.page);
+  const W = ps.width, H = ps.height;
+  if (!(W > 0) || !(H > 0)) return null;
+
+  if (o.kind === 'line') {
+    const x0 = Math.min(o.x, o.x2), x1 = Math.max(o.x, o.x2);
+    const y0 = Math.min(o.y, o.y2), y1 = Math.max(o.y, o.y2);
+    return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+  }
+  if (o.kind === 'text') {
+    const b = o._box;
+    if (!b) return null;
+    const x0 = b.x * W;
+    const x1 = (b.x + b.w) * W;
+    const y1 = (1 - b.y) * H;
+    const y0 = y1 - b.h * H;
+    return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
+  }
+  const w = Math.abs(o.w || 0), h = Math.abs(o.h || 0);
+  const x0 = Math.min(o.x, o.x + (o.w || 0));
+  const y0 = Math.min(o.y, o.y + (o.h || 0));
+  return { x0, y0, x1: x0 + w, y1: y0 + h, w, h };
+}
+
+export function shiftObject(id, dx, dy) {
+  const o = editState.objects.find(x => x.id === id);
+  if (!o) return;
+  o.x += dx;
+  o.y += dy;
+  if (o.x2 !== undefined && o.x2 !== null) { o.x2 += dx; o.y2 += dy; }
+
+  o._norm = null;
+}
+
+export function alignDeltas(items, mode) {
+  if (!items || items.length < 2) return [];
+  const b = items.map(it => it.box);
+  const minX0 = Math.min(...b.map(x => x.x0));
+  const maxX1 = Math.max(...b.map(x => x.x1));
+  const minY0 = Math.min(...b.map(x => x.y0));
+  const maxY1 = Math.max(...b.map(x => x.y1));
+  const cx = (minX0 + maxX1) / 2;
+  const cy = (minY0 + maxY1) / 2;
+
+  return items.map((it, i) => {
+    const x = b[i];
+    let dx = 0, dy = 0;
+    if (mode === 'left') dx = minX0 - x.x0;
+    else if (mode === 'right') dx = maxX1 - x.x1;
+    else if (mode === 'hcenter') dx = cx - (x.x0 + x.x1) / 2;
+    else if (mode === 'bottom') dy = minY0 - x.y0;
+    else if (mode === 'top') dy = maxY1 - x.y1;
+    else if (mode === 'vcenter') dy = cy - (x.y0 + x.y1) / 2;
+    return { id: it.id, dx, dy };
+  });
+}
+
+export function distributeDeltas(items, axis) {
+  if (!items || items.length < 3) return [];
+  const key = axis === 'y' ? 'y0' : 'x0';
+  const size = axis === 'y' ? 'h' : 'w';
+  const end = axis === 'y' ? 'y1' : 'x1';
+
+  const list = items.slice().sort((a, b) => a.box[key] - b.box[key]);
+  const first = list[0];
+  const last = list[list.length - 1];
+  const span = last.box[end] - first.box[key];
+  const occupied = list.reduce((s, it) => s + it.box[size], 0);
+  const gap = (span - occupied) / (list.length - 1);
+
+  const out = [];
+  let cursor = first.box[key];
+  for (const it of list) {
+    const cur = it.box[key];
+    const d = cursor - cur;
+    out.push({ id: it.id, dx: axis === 'y' ? 0 : d, dy: axis === 'y' ? d : 0 });
+    cursor += it.box[size] + gap;
+  }
+  return out;
+}
+
+export function applyDeltas(deltas) {
+  if (!deltas || !deltas.length) return 0;
+  let n = 0;
+  for (const d of deltas) {
+    if (!d.dx && !d.dy) continue;
+    n++;
+  }
+  if (!n) return 0;
+  ensureHistoryBaseline();
+  for (const d of deltas) {
+    if (!d.dx && !d.dy) continue;
+    shiftObject(d.id, d.dx, d.dy);
+  }
+  scheduleHistory();
+  scheduleSave();
+  repaintEdits();
+  return n;
 }
 
 export function pageSize(pageNum) {
@@ -98,7 +238,7 @@ export async function loadEdits(docId) {
 
   editState.objects = [];
   editState.pages = { order: null, delete: [], rotate: {}, insert: [] };
-  editState.selectedId = null;
+  clearSelection();
   resetHistory();
   if (!docId) { editState.dirty = false; return; }
   try {
@@ -207,7 +347,7 @@ function restoreSnapshot(json) {
   const s = JSON.parse(json);
   editState.objects = Array.isArray(s.objects) ? s.objects : [];
   editState.pages = s.pages || { order: null, delete: [], rotate: {}, insert: [] };
-  editState.selectedId = null;
+  clearSelection();
   lastSnap = takeSnapshot();
   scheduleSave();
   repaintEdits();
@@ -313,7 +453,7 @@ function pasteObj(base) {
   o.y -= D;
   if (o.x2 !== undefined && o.x2 !== null) { o.x2 += D; o.y2 -= D; }
   editState.objects.push(o);
-  editState.selectedId = o.id;
+  setSelection([o.id]);
   scheduleHistory();
   scheduleSave();
   repaintEdits();
@@ -335,7 +475,12 @@ export function removeObject(id) {
   if (i < 0) return false;
   ensureHistoryBaseline();
   editState.objects.splice(i, 1);
-  if (editState.selectedId === id) editState.selectedId = null;
+  {
+    const at = editState.selectedIds.indexOf(id);
+    if (at >= 0) editState.selectedIds.splice(at, 1);
+    const left = editState.selectedIds;
+    editState.selectedId = left.length ? left[left.length - 1] : null;
+  }
   scheduleHistory();
   scheduleSave();
   repaintEdits();
@@ -357,7 +502,7 @@ export function updateObject(id, patch) {
 
 export function clearAllObjects() {
   editState.objects = [];
-  editState.selectedId = null;
+  clearSelection();
   scheduleHistory();
   scheduleSave();
   repaintEdits();
@@ -400,7 +545,8 @@ export function paintPageEdits(rec) {
     measureTextBox(obj, el, rec);
   }
 
-  const sel = mine.find(o => o.id === editState.selectedId);
+  const sel = editState.selectedIds.length === 1
+    ? mine.find(o => o.id === editState.selectedId) : null;
   if (sel && editState.tool === 'select' && RESIZABLE_KINDS.has(sel.kind)) {
     renderResizeHandles(layer, sel, rec);
   }
@@ -512,7 +658,7 @@ function renderObjectEl(obj, rec, isTemp = false) {
     el.appendChild(im);
   }
 
-  if (!isTemp && editState.selectedId === obj.id) {
+  if (!isTemp && isSelected(obj.id)) {
     el.classList.add('on');
   }
   return el;
@@ -699,7 +845,7 @@ export async function insertImageFile(file, at) {
   }
   const obj = addObject(fresh);
 
-  editState.selectedId = obj.id;
+  setSelection([obj.id]);
   editState.tool = 'select';
   syncToolButtons();
   repaintEdits();
@@ -1315,7 +1461,7 @@ export function setEditMode(on) {
   editState.on = !!on;
   if (!editState.on) {
     editState.tool = null;
-    editState.selectedId = null;
+    clearSelection();
     editState.tempShape = null;
   }
 
@@ -1342,7 +1488,7 @@ export function setEditMode(on) {
 
 export function setTool(tool) {
   editState.tool = tool;
-  editState.selectedId = null;
+  clearSelection();
   syncToolButtons();
   repaintEdits();
 }

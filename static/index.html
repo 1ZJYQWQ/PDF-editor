@@ -447,7 +447,10 @@
       </div>
     </div>
     <div class="text-input-pop wide" id="stampPop" hidden>
-      <div class="tip-title" data-i18n="页面加工（水印 / 页码）">页面加工（水印 / 页码）</div>
+      <a class="pop-help" href="https://github.com/1ZJYQWQ/PDF-editor/wiki/Stamps"
+        target="_blank" rel="noopener" title="在线文档：页码变量、参数说明、常见坑"
+        data-i18n-title="在线文档：页码变量、参数说明、常见坑">?</a>
+      <div class="tip-title with-help" data-i18n="页面加工（水印 / 页码）">页面加工（水印 / 页码）</div>
       <label class="rp-label"><span data-i18n="水印文字">水印文字</span>
         <input class="rp-input" id="stampWmText" autocomplete="off"
           placeholder="留空 = 不加" data-i18n-ph="留空 = 不加">
@@ -469,12 +472,14 @@
             min="-180" max="180" value="45">
         </label>
       </div>
-      <label class="rp-check"><input type="checkbox" id="stampWmTile">
-        <span data-i18n="平铺整页（不勾就只在正中放一个）">平铺整页（不勾就只在正中放一个）</span></label>
+      <label class="rp-check" title="不勾 = 只在页面正中放一个"
+        data-i18n-title="不勾 = 只在页面正中放一个"><input type="checkbox" id="stampWmTile">
+        <span data-i18n="平铺整页">平铺整页</span></label>
       <div class="stamp-sep"></div>
       <label class="rp-label"><span data-i18n="页码格式">页码格式</span>
         <input class="rp-input" id="stampPnFormat" value="{n} / {total}"
-          autocomplete="off" title="可用 {n} 当前页、{total} 总页数" data-i18n-title="可用 {n} 当前页、{total} 总页数">
+          autocomplete="off" title="变量见 ?（{n} {total} {roman} {cn} 等）"
+          data-i18n-title="变量见 ?（{n} {total} {roman} {cn} 等）">
       </label>
       <div class="rp-row">
         <label class="rp-label"><span data-i18n="位置">位置</span>
@@ -499,7 +504,7 @@
       <div class="stamp-sep"></div>
       <label class="rp-label"><span data-i18n="页码范围">页码范围</span>
         <input class="rp-input" id="stampPages" autocomplete="off"
-          placeholder="例如 1-3,5（留空 = 全部）" data-i18n-ph="例如 1-3,5（留空 = 全部）">
+          placeholder="1-3,5（空 = 全部）" data-i18n-ph="1-3,5（空 = 全部）">
       </label>
       <div class="tip-foot">
         <span class="tip-hint" id="stampHint"></span>

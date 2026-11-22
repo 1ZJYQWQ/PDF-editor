@@ -470,7 +470,7 @@ function bindStamp() {
     if (pop.hidden) {
       placePop(pop, btn);
       $('stampHint').textContent = state.pageCount
-        ? t('本文档 {pageCount} 页；哪一项留空就跳过哪一项', { pageCount: state.pageCount })
+        ? t('共 {pageCount} 页', { pageCount: state.pageCount })
         : '';
       $('stampWmText').focus();
     } else {
@@ -567,7 +567,7 @@ async function runStamp() {
         encodeURIComponent(d.path)}" title="${escapeHtml(d.path)}">
         ${escapeHtml(d.name)}
       </a>`;
-    $('stampHint').textContent = t('点文件名下载（原文件未被修改）');
+    $('stampHint').textContent = t('点文件名下载');
   } catch (e) {
     toast(e.message || t('生成失败'), 5000);
   } finally {

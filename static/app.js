@@ -233,6 +233,15 @@ const SHORTCUT_GROUPS = [
       ['?', '打开这个面板'],
     ],
   },
+
+  {
+    title: '标签页',
+    items: [
+      ['Ctrl + Tab / Ctrl + Shift + Tab', '下一个 / 上一个标签'],
+      ['Ctrl + 1 ~ 9', '跳到第 N 个标签'],
+      ['Ctrl + W', '关闭当前标签'],
+    ],
+  },
 ];
 
 let scLastFocus = null;
@@ -276,6 +285,16 @@ function buildShortcuts() {
     sec.appendChild(table);
     box.appendChild(sec);
   }
+
+  const foot = document.createElement('div');
+  foot.className = 'sc-foot';
+  const link = document.createElement('a');
+  link.href = 'https://github.com/1ZJYQWQ/PDF-editor/wiki/Shortcuts';
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = t('在线文档');
+  foot.appendChild(link);
+  box.appendChild(foot);
 }
 
 function openShortcuts() {

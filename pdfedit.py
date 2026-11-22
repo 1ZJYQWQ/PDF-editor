@@ -1732,9 +1732,87 @@ def _watermark_tiled(b, text, size, rgb, angle, w, h, tw, gap):
                            cy + u * sin + v * cos - size * 0.35,
                            text, angle, size, rgb)
 
+TEMPLATE_VARS = ("n", "total", "roman", "ROMAN", "cn",
+                 "roman_total", "ROMAN_total", "cn_total")
+
+_CN_DIGITS = "零一二三四五六七八九"
+_CN_UNITS = ("", "十", "百", "千")
+
+_ROMAN_TABLE = (
+    (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+    (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+    (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+)
+
+def _cn_number(n):
+    if n <= 0 or n > 9999:
+        return str(n)
+    digits = str(n)
+    length = len(digits)
+    out = ""
+    pending_zero = False
+    for i, ch in enumerate(digits):
+        d = int(ch)
+        if d == 0:
+            pending_zero = True
+            continue
+        if pending_zero and out:
+            out += "零"
+        pending_zero = False
+        out += _CN_DIGITS[d] + _CN_UNITS[length - 1 - i]
+    if out.startswith("一十"):
+        out = out[1:]
+    return out
+
+def _roman_number(n, upper=False):
+    if n <= 0 or n > 3999:
+        return str(n)
+    out = []
+    rest = n
+    for value, sym in _ROMAN_TABLE:
+        while rest >= value:
+            out.append(sym)
+            rest -= value
+    s = "".join(out)
+    return s if upper else s.lower()
+
+def unknown_template_vars(fmt):
+    bad = []
+    for m in re.finditer(r"(?<!\{)\{([A-Za-z_]+)\}(?!\})", str(fmt or "")):
+        name = m.group(1)
+        if name not in TEMPLATE_VARS and name not in bad:
+            bad.append(name)
+    return bad
+
 def _page_number_text(fmt, n, total):
-    s = str(fmt or "{n} / {total}")
-    return s.replace("{n}", str(n)).replace("{total}", str(total))
+    s = str(fmt if fmt is not None else "{n} / {total}")
+
+    def one(m):
+        tok = m.group(0)
+        if tok == "{{":
+            return "{"
+        if tok == "}}":
+            return "}"
+        name = tok[1:-1]
+        if name == "n":
+            return str(n)
+        if name == "total":
+            return str(total)
+        if name == "roman":
+            return _roman_number(n, False)
+        if name == "ROMAN":
+            return _roman_number(n, True)
+        if name == "cn":
+            return _cn_number(n)
+        if name == "roman_total":
+            return _roman_number(total, False)
+        if name == "ROMAN_total":
+            return _roman_number(total, True)
+        if name == "cn_total":
+            return _cn_number(total)
+        return tok
+
+    return re.sub(r"\{\{|\}\}|\{[A-Za-z_]+\}", one, s)
 
 def apply_stamp(src_path, out_path, spec=None, password=b"", security=None):
     spec = spec or {}
@@ -1748,6 +1826,12 @@ def apply_stamp(src_path, out_path, spec=None, password=b"", security=None):
         raise ValueError("水印文字太长了（上限 200 字）")
     if len(pn_fmt) > 200:
         raise ValueError("页码模板太长了（上限 200 字）")
+    if pn_fmt.strip():
+        bad = unknown_template_vars(pn_fmt)
+        if bad:
+            raise ValueError("页码格式里有不认识的变量：%s（可用 %s）" % (
+                "、".join("{%s}" % v for v in bad),
+                " ".join("{%s}" % v for v in TEMPLATE_VARS)))
 
     import pdfbatch
     doc = pdfbatch.open_doc(src_path, password)

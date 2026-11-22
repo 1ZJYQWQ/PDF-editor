@@ -18,7 +18,7 @@ Encryption really is AES-256 — not a black box painted over, not a page flatte
 
 [![Release](https://img.shields.io/github/v/release/1ZJYQWQ/PDF-editor?include_prereleases&style=flat-square&color=orange&label=release)](https://github.com/1ZJYQWQ/PDF-editor/releases)
 
-[简体中文](README.md) | English
+[简体中文](README.md) | English · [Full documentation (Wiki)](https://github.com/1ZJYQWQ/PDF-editor/wiki)
 
 </div>
 

@@ -841,6 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/table/drop_row", "/api/table/insert_row",
                          "/api/new", "/api/allow", "/api/image",
                          "/api/split", "/api/merge", "/api/print",
+                         "/api/stamp",
                          "/api/unlock", "/api/upload"):
             return self.send_error_json(404, "未找到该路径")
         if not self.check_trusted_request(route, "POST"):
@@ -902,6 +903,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_split(payload)
         if route == "/api/merge":
             return self._post_merge(payload)
+        if route == "/api/stamp":
+            return self._post_stamp(payload)
         if route == "/api/unlock":
             return self.api_unlock(payload)
         return self._post_export(payload)
@@ -1642,6 +1645,57 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             return self.send_engine_error(exc, "拆分失败: ")
         self.send_json({"ok": True, "files": made, "count": len(made)})
+
+    def _post_stamp(self, payload):
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        real, err = self._readable(src)
+        if err:
+            return err
+
+        spec = payload.get("spec")
+        if not isinstance(spec, dict):
+            return self.send_error_json(400, "spec 参数无效")
+        wm = spec.get("watermark") or {}
+        pn = spec.get("pagenum") or {}
+        if not isinstance(wm, dict) or not isinstance(pn, dict):
+            return self.send_error_json(400, "spec 参数无效")
+        has_wm = bool(str(wm.get("text") or "").strip())
+        has_pn = bool(str(pn.get("format") or "").strip())
+        if not has_wm and not has_pn:
+            return self.send_error_json(400, "请先填水印文字或页码格式")
+
+        hint = payload.get("name")
+        stem = (hint.strip() if isinstance(hint, str) and hint.strip()
+                else os.path.splitext(os.path.basename(real))[0])
+        stem = re.sub(r'[\\/:*?"<>|]', "_", stem)[:60] or "文档"
+        label = "已加水印" if has_wm else "已加页码"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        out_path = unique_out_path(
+            os.path.join(EXPORT_DIR, f"{stem}-{label}-{stamp}.pdf"))
+
+        try:
+            import pdfedit
+            with _edit_lock:
+                res = pdfedit.apply_stamp(
+                    real, out_path, spec,
+                    password=str(payload.get("password") or "").encode("utf-8"))
+        except ValueError as exc:
+            return self.send_input_error(exc)
+        except Exception as exc:
+            return self.send_engine_error(exc, "加{0}失败: ".format(
+                "水印" if has_wm else "页码"))
+
+        print("[stamp] pages=%s missing=%s out=%s"
+              % (res.get("pages"), res.get("missing"), os.path.basename(out_path)),
+              file=sys.stderr, flush=True)
+        self.send_json({
+            "ok": True,
+            "path": out_path,
+            "name": os.path.basename(out_path),
+            "pages": res.get("pages", 0),
+            "missing": res.get("missing") or [],
+        })
 
     def _post_merge(self, payload):
         paths = payload.get("paths")

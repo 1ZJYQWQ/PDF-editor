@@ -14,6 +14,7 @@ export function initBatchUI(h) {
   bindFindReplace();
   bindTermRedact();
   bindRangeExport();
+  bindStamp();
 }
 
 const keyOf = (h) =>
@@ -457,5 +458,120 @@ async function runSplit() {
   } finally {
     btn.disabled = false;
     btn.textContent = t('拆分整篇');
+  }
+}
+
+function bindStamp() {
+  const btn = $('btnStamp');
+  const pop = $('stampPop');
+  if (!btn || !pop) return;
+
+  btn.addEventListener('click', () => {
+    if (pop.hidden) {
+      placePop(pop, btn);
+      $('stampHint').textContent = state.pageCount
+        ? t('本文档 {pageCount} 页；哪一项留空就跳过哪一项', { pageCount: state.pageCount })
+        : '';
+      $('stampWmText').focus();
+    } else {
+      pop.hidden = true;
+    }
+  });
+  $('stampCancel').addEventListener('click', () => { pop.hidden = true; });
+
+  $('stampOk').addEventListener('click', runStamp);
+}
+
+async function runStamp() {
+  const src = state.contentPath || state.filePath;
+  if (!src) { toast(t('请先打开一个文档'), 1600); return; }
+
+  const wmText = ($('stampWmText').value || '').trim();
+  const pnFormat = ($('stampPnFormat').value || '').trim();
+  if (!wmText && !pnFormat) {
+    toast(t('水印和页码都是空的，没什么可加'), 2400);
+    $('stampWmText').focus();
+    return;
+  }
+
+  const pagesSpec = ($('stampPages').value || '').trim();
+  const spec = {
+    watermark: {
+      text: wmText,
+      size: Number($('stampWmSize').value || 0),
+      color: $('stampWmColor').value,
+      opacity: Number($('stampWmOpacity').value || 0.25),
+      angle: Number($('stampWmAngle').value || 45),
+      tile: $('stampWmTile').checked,
+      pages: pagesSpec,
+    },
+    pagenum: {
+      format: pnFormat,
+      size: Number($('stampPnSize').value || 10),
+      pos: $('stampPnPos').value,
+      start: Number($('stampPnStart').value || 1),
+      skip_first: $('stampPnSkipFirst').checked,
+      pages: pagesSpec,
+    },
+  };
+
+  const btn = $('stampOk');
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('生成中…');
+  try {
+    let r = null;
+    let d = null;
+    for (let tries = 0; ; tries++) {
+      r = await fetch('/api/stamp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: src, spec, name: state.fileName }),
+      });
+      d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) break;
+
+      if (d.needPassword && tries < 3) {
+        if (typeof hooks.askPassword !== 'function') {
+          throw new Error(errText(d) || t('这份文档有口令保护'));
+        }
+        const pwd = await hooks.askPassword(
+          t('「{name}」有口令保护，请输入密码', { name: state.fileName || '' }));
+        if (pwd === null) return;
+        if (!pwd) { toast(t('口令不能为空'), 1600); continue; }
+        const u = await fetch('/api/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: src, password: pwd }),
+        });
+        const ud = await u.json().catch(() => ({}));
+        if (!u.ok || !ud.ok) toast(t('口令不正确，请重试'), 2000);
+        continue;
+      }
+      throw new Error(errText(d) || t('生成失败 ({status})', { status: r.status }));
+    }
+
+    const missing = (d.missing || []).join('');
+    const tail = missing ? t('；字体里没有这些字：{v}', { v: missing }) : '';
+    toast(t('已生成「{name}」，{pages} 页{tail}',
+      { name: d.name, pages: d.pages, tail }), 6000);
+
+    let box = $('stampPop').querySelector('.split-list');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'split-list';
+      $('stampPop').appendChild(box);
+    }
+    box.innerHTML = `
+      <a class="split-item" href="/api/file?download=1&path=${
+        encodeURIComponent(d.path)}" title="${escapeHtml(d.path)}">
+        ${escapeHtml(d.name)}
+      </a>`;
+    $('stampHint').textContent = t('点文件名下载（原文件未被修改）');
+  } catch (e) {
+    toast(e.message || t('生成失败'), 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
   }
 }

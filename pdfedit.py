@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 import re
 import zlib
@@ -866,6 +867,8 @@ class ContentBuilder:
         self.cid_used = False
         self.missing_chars = set()
         self.xobjects = {}
+        self.alpha = 1.0
+        self.alpha_alias = "GSA"
 
     def set_cid_font(self, font_ref, subset):
         self.cid_ref = font_ref
@@ -984,6 +987,42 @@ class ContentBuilder:
                 self.ops.append("<%s> Tj" % enc.hex().upper())
         self.ops.append("ET")
 
+    def set_alpha(self, alpha, alias="GSA"):
+        try:
+            self.alpha = max(0.0, min(1.0, float(alpha)))
+        except (TypeError, ValueError):
+            self.alpha = 1.0
+        self.alpha_alias = alias
+
+    def text_rotated(self, x, y, s, angle_deg, size, rgb, base_font="Helvetica"):
+        if not s:
+            return
+        rad = math.radians(float(angle_deg or 0))
+        cos, sin = math.cos(rad), math.sin(rad)
+
+        if self.cid_subset is not None and has_non_latin(s):
+            enc, missing = self.cid_subset.encode(s)
+            self.missing_chars.update(missing)
+            if not enc:
+                return
+            self.cid_used = True
+            alias = self.CID_ALIAS
+            body = "<%s> Tj" % enc.hex().upper()
+        else:
+            alias = self._font_alias(base_font)
+            body = "(%s) Tj" % _pdf_text_encode(s, base_font)
+
+        r, g, b = rgb
+        self.ops.append("q")
+        self.ops.append("BT")
+        self.ops.append(f"{r:.4f} {g:.4f} {b:.4f} rg")
+        self.ops.append(f"/{alias} {size:.3f} Tf")
+        self.ops.append(
+            f"{cos:.5f} {sin:.5f} {-sin:.5f} {cos:.5f} {x:.3f} {y:.3f} Tm")
+        self.ops.append(body)
+        self.ops.append("ET")
+        self.ops.append("Q")
+
     def wrap_text(self, s, size, base_font, max_width):
         out = []
         for line in split_lines(s):
@@ -1017,7 +1056,10 @@ class ContentBuilder:
         return total / 1000.0 * size
 
     def to_bytes(self):
-        return ("\n".join(self.ops) + "\n").encode("latin-1", "replace")
+        ops = self.ops
+        if 0.0 < self.alpha < 1.0:
+            ops = ["q", f"/{self.alpha_alias} gs"] + ops + ["Q"]
+        return ("\n".join(ops) + "\n").encode("latin-1", "replace")
 
     def font_resources(self):
         out = dict(self.fonts)
@@ -1628,3 +1670,210 @@ def _resolve_image(doc, obj, image_dir, cache, failed):
         return None
     cache[name] = ref
     return ref
+
+_STAMP_POS = {
+    "bottom-center": ("center", "bottom"),
+    "bottom-right": ("right", "bottom"),
+    "bottom-left": ("left", "bottom"),
+    "top-center": ("center", "top"),
+    "top-right": ("right", "top"),
+    "top-left": ("left", "top"),
+}
+
+def _attach_extgstate_resource(doc, page_ref, alias, gs_ref):
+    page = doc.resolve(page_ref)
+    if not isinstance(page, dict):
+        return
+    res = page.get("Resources")
+    if isinstance(res, Ref):
+        res = doc.resolve(res)
+    if not isinstance(res, dict):
+        res = {}
+        page["Resources"] = res
+    gs = res.get("ExtGState")
+    if isinstance(gs, Ref):
+        gs = doc.resolve(gs)
+    if not isinstance(gs, dict):
+        gs = {}
+        res["ExtGState"] = gs
+    gs[alias] = gs_ref
+
+def _stamp_page_box(doc, page_ref):
+    mb = doc.inherited(page_ref, "MediaBox")
+    if isinstance(mb, list) and len(mb) == 4:
+        w = _num(mb[2]) - _num(mb[0])
+        h = _num(mb[3]) - _num(mb[1])
+        if w > 0 and h > 0:
+            return w, h
+    return 595.0, 842.0
+
+def _watermark_at_center(b, text, size, rgb, angle, w, h, tw):
+    rad = math.radians(angle)
+    cos, sin = math.cos(rad), math.sin(rad)
+    u, v = tw / 2.0, size * 0.35
+    b.text_rotated(w / 2.0 - (u * cos - v * sin),
+                   h / 2.0 - (u * sin + v * cos),
+                   text, angle, size, rgb)
+
+def _watermark_tiled(b, text, size, rgb, angle, w, h, tw, gap):
+    rad = math.radians(angle)
+    cos, sin = math.cos(rad), math.sin(rad)
+    step_x = max(tw + max(gap, size * 1.2), size * 2.0)
+    step_y = max(size * 4.0, 24.0)
+    cx, cy = w / 2.0, h / 2.0
+    reach = math.hypot(w, h) / 2.0 + max(step_x, step_y)
+    nx = int(reach // step_x) + 1
+    ny = int(reach // step_y) + 1
+    for j in range(-ny, ny + 1):
+        for i in range(-nx, nx + 1):
+            u = i * step_x
+            v = j * step_y
+            b.text_rotated(cx + u * cos - v * sin - tw / 2.0,
+                           cy + u * sin + v * cos - size * 0.35,
+                           text, angle, size, rgb)
+
+def _page_number_text(fmt, n, total):
+    s = str(fmt or "{n} / {total}")
+    return s.replace("{n}", str(n)).replace("{total}", str(total))
+
+def apply_stamp(src_path, out_path, spec=None, password=b"", security=None):
+    spec = spec or {}
+    wm = spec.get("watermark") or {}
+    pn = spec.get("pagenum") or {}
+    wm_text = str(wm.get("text") or "").strip()
+    pn_fmt = str(pn.get("format") or "")
+    if not wm_text and not pn_fmt.strip():
+        raise ValueError("没有要添加的内容：水印文字和页码都是空的")
+    if len(wm_text) > 200:
+        raise ValueError("水印文字太长了（上限 200 字）")
+    if len(pn_fmt) > 200:
+        raise ValueError("页码模板太长了（上限 200 字）")
+
+    import pdfbatch
+    doc = pdfbatch.open_doc(src_path, password)
+    refs = doc.page_refs()
+    total = len(refs)
+    if not total:
+        raise ValueError("这份文档没有页面")
+
+    def _scope(sub):
+        try:
+            return set(pdfbatch.parse_pages(sub, total))
+        except Exception:
+            raise ValueError("页码范围写法不对：%s" % sub)
+
+    wm_pages = _scope(wm.get("pages")) if wm_text else set()
+    pn_pages = _scope(pn.get("pages")) if pn_fmt.strip() else set()
+    if pn.get("skip_first") and pn_fmt.strip():
+        pn_pages.discard(1)
+    if not wm_pages and not pn_pages:
+        raise ValueError("页码范围选空：没有一页需要处理")
+
+    try:
+        wm_size = float(wm.get("size") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("水印字号必须是数字")
+    if wm_size and not (4 <= wm_size <= 400):
+        raise ValueError("水印字号要在 4~400 之间")
+    try:
+        opacity = float(wm.get("opacity", 0.25))
+    except (TypeError, ValueError):
+        raise ValueError("透明度必须是数字")
+    opacity = max(0.02, min(1.0, opacity))
+    try:
+        angle = float(wm.get("angle", 45))
+    except (TypeError, ValueError):
+        raise ValueError("角度必须是数字")
+    angle = max(-180.0, min(180.0, angle))
+    try:
+        gap = float(wm.get("gap") or 0)
+    except (TypeError, ValueError):
+        gap = 0.0
+    gap = max(0.0, min(400.0, gap))
+    wm_rgb = _to_rgb(wm.get("color"), (0.55, 0.55, 0.55))
+
+    try:
+        pn_size = float(pn.get("size") or 10)
+    except (TypeError, ValueError):
+        raise ValueError("页码字号必须是数字")
+    pn_size = max(5.0, min(72.0, pn_size))
+    pn_rgb = _to_rgb(pn.get("color"), (0.2, 0.2, 0.2))
+    try:
+        start = int(pn.get("start") or 1)
+    except (TypeError, ValueError):
+        raise ValueError("起始页码必须是整数")
+    try:
+        margin = float(pn.get("margin") if pn.get("margin") is not None else 24)
+    except (TypeError, ValueError):
+        raise ValueError("边距必须是数字")
+    margin = max(0.0, min(200.0, margin))
+    halign, valign = _STAMP_POS.get(str(pn.get("pos") or "bottom-center"),
+                                    ("center", "bottom"))
+
+    boxes = [_stamp_page_box(doc, r) for r in refs]
+    pn_texts = {}
+    for idx in range(total):
+        if idx + 1 in pn_pages:
+            pn_texts[idx] = _page_number_text(pn_fmt, start + idx,
+                                              start + total - 1)
+
+    all_text = wm_text + "".join(pn_texts.values())
+    cjk_ref = cjk_subset = None
+    if has_non_latin(all_text):
+        cjk_ref, cjk_subset = build_cjk_font(doc, {ord(c) for c in all_text})
+
+    extra = {}
+    missing = set()
+    touched = 0
+    for idx, ref in enumerate(refs):
+        w, h = boxes[idx]
+        b = ContentBuilder()
+        if cjk_subset is not None:
+            b.set_cid_font(cjk_ref, cjk_subset)
+
+        if idx + 1 in wm_pages:
+            size = wm_size or max(18.0, min(w, h) * 0.10)
+            tw = b.measure_text(wm_text, size)
+            if wm.get("tile"):
+                _watermark_tiled(b, wm_text, size, wm_rgb, angle, w, h, tw, gap)
+            else:
+                _watermark_at_center(b, wm_text, size, wm_rgb, angle, w, h, tw)
+            if opacity < 1.0:
+                b.set_alpha(opacity)
+
+        if idx in pn_texts:
+            txt = pn_texts[idx]
+            tw = b.measure_text(txt, pn_size)
+            if halign == "left":
+                x = margin
+            elif halign == "right":
+                x = max(margin, w - margin - tw)
+            else:
+                x = max(margin, (w - tw) / 2.0)
+            y = margin if valign == "bottom" else max(margin, h - margin - pn_size)
+            b.text(x, y, txt, pn_size, pn_rgb)
+
+        content = b.to_bytes()
+        if not content.strip():
+            continue
+        extra[tuple(ref)] = content
+        touched += 1
+        fr = b.font_resources()
+        if fr:
+            _attach_font_resource(doc, ref, fr)
+        if 0.0 < b.alpha < 1.0:
+            gs_ref = doc.new_obj({
+                "Type": Name("ExtGState"),
+                "ca": b.alpha,
+                "CA": b.alpha,
+            })
+            _attach_extgstate_resource(doc, ref, b.alpha_alias, gs_ref)
+        missing |= b.missing_chars
+
+    if not extra:
+        raise ValueError("没有一页需要处理")
+
+    if security is None:
+        security = pdfbatch.doc_security(doc)
+    build_pdf(doc, extra, out_path, security=security)
+    return {"pages": touched, "missing": sorted(missing)}

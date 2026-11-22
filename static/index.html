@@ -144,6 +144,13 @@
         <path d="M8 10.5V7.2a4 4 0 0 1 8 0v3.3"/>
       </svg>
     </button>
+    <button class="btn" id="btnStamp"
+      title="水印 / 页码… — 整篇加斜向水印或页脚页码，生成新文件" data-i18n-title="水印 / 页码… — 整篇加斜向水印或页脚页码，生成新文件">
+      <svg viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2"/>
+        <path d="M6.5 15.8l2.4-3"/><path d="M10 16.4l3.2-4"/><path d="M13.6 16.8l3-3.6"/>
+      </svg>
+    </button>
   </div>
   <button class="btn" id="btnHelp" title="快捷键（按 ? 打开）" data-i18n-title="快捷键（按 ? 打开）">
     <svg viewBox="0 0 24 24">
@@ -437,6 +444,68 @@
         <button class="tip-btn" id="rangeCancel" data-i18n="取消">取消</button>
         <button class="tip-btn" id="splitOk" data-i18n="拆分整篇">拆分整篇</button>
         <button class="tip-btn primary" id="rangeOk" data-i18n="导出这几页">导出这几页</button>
+      </div>
+    </div>
+    <div class="text-input-pop wide" id="stampPop" hidden>
+      <div class="tip-title" data-i18n="页面加工（水印 / 页码）">页面加工（水印 / 页码）</div>
+      <label class="rp-label"><span data-i18n="水印文字">水印文字</span>
+        <input class="rp-input" id="stampWmText" autocomplete="off"
+          placeholder="留空 = 不加" data-i18n-ph="留空 = 不加">
+      </label>
+      <div class="rp-row">
+        <label class="rp-label"><span data-i18n="字号">字号</span>
+          <input class="rp-input short" id="stampWmSize" type="number"
+            min="0" max="400" value="0" title="0 = 按页宽自动" data-i18n-title="0 = 按页宽自动">
+        </label>
+        <label class="rp-label"><span data-i18n="颜色">颜色</span>
+          <input class="stamp-color" id="stampWmColor" type="color" value="#8c8c8c">
+        </label>
+        <label class="rp-label"><span data-i18n="透明度">透明度</span>
+          <input class="rp-input short" id="stampWmOpacity" type="number"
+            min="0.05" max="1" step="0.05" value="0.25">
+        </label>
+        <label class="rp-label"><span data-i18n="角度">角度</span>
+          <input class="rp-input short" id="stampWmAngle" type="number"
+            min="-180" max="180" value="45">
+        </label>
+      </div>
+      <label class="rp-check"><input type="checkbox" id="stampWmTile">
+        <span data-i18n="平铺整页（不勾就只在正中放一个）">平铺整页（不勾就只在正中放一个）</span></label>
+      <div class="stamp-sep"></div>
+      <label class="rp-label"><span data-i18n="页码格式">页码格式</span>
+        <input class="rp-input" id="stampPnFormat" value="{n} / {total}"
+          autocomplete="off" title="可用 {n} 当前页、{total} 总页数" data-i18n-title="可用 {n} 当前页、{total} 总页数">
+      </label>
+      <div class="rp-row">
+        <label class="rp-label"><span data-i18n="位置">位置</span>
+          <select class="rp-input" id="stampPnPos">
+            <option value="bottom-center" data-i18n="底部居中">底部居中</option>
+            <option value="bottom-right" data-i18n="右下角">右下角</option>
+            <option value="bottom-left" data-i18n="左下角">左下角</option>
+            <option value="top-center" data-i18n="顶部居中">顶部居中</option>
+            <option value="top-right" data-i18n="右上角">右上角</option>
+            <option value="top-left" data-i18n="左上角">左上角</option>
+          </select>
+        </label>
+        <label class="rp-label"><span data-i18n="字号">字号</span>
+          <input class="rp-input short" id="stampPnSize" type="number" min="5" max="72" value="10">
+        </label>
+        <label class="rp-label"><span data-i18n="起始页">起始页</span>
+          <input class="rp-input short" id="stampPnStart" type="number" min="1" value="1">
+        </label>
+      </div>
+      <label class="rp-check"><input type="checkbox" id="stampPnSkipFirst">
+        <span data-i18n="首页不加页码">首页不加页码</span></label>
+      <div class="stamp-sep"></div>
+      <label class="rp-label"><span data-i18n="页码范围">页码范围</span>
+        <input class="rp-input" id="stampPages" autocomplete="off"
+          placeholder="例如 1-3,5（留空 = 全部）" data-i18n-ph="例如 1-3,5（留空 = 全部）">
+      </label>
+      <div class="tip-foot">
+        <span class="tip-hint" id="stampHint"></span>
+        <span class="ep-gap"></span>
+        <button class="tip-btn" id="stampCancel" data-i18n="取消">取消</button>
+        <button class="tip-btn primary" id="stampOk" data-i18n="生成新文件">生成新文件</button>
       </div>
     </div>
     <div class="obj-bar" id="objBar" hidden>

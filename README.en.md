@@ -13,7 +13,7 @@ Encryption really is AES-256 — not a black box painted over, not a page flatte
 [![Runtime deps](https://img.shields.io/badge/runtime%20deps-0-success?style=flat-square)](#)
 [![Offline](https://img.shields.io/badge/network-not%20required-2ea44f?style=flat-square)](#)
 [![Encryption](https://img.shields.io/badge/AES--256-R6-critical?style=flat-square)](#-encryption-is-more-than-a-password)
-[![Tests](https://img.shields.io/badge/tests-29%20suites%20local-brightgreen?style=flat-square)](#-why-trust-it)
+[![Tests](https://img.shields.io/badge/tests-30%20suites%20local-brightgreen?style=flat-square)](#-why-trust-it)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square)](LICENSE)
 
 [![Release](https://img.shields.io/github/v/release/1ZJYQWQ/PDF-editor?include_prereleases&style=flat-square&color=orange&label=release)](https://github.com/1ZJYQWQ/PDF-editor/releases)
@@ -87,7 +87,7 @@ python server.py --dir "path/to/your/pdfs"
 Useful commands:
 
 ```bash
-python run_tests.py        # full test suite (25 packages)
+python run_tests.py        # full test suite (30 suites)
 python check.py            # front-end static checks
 python fontcheck.py x.ttf  # vet a font before swapping it in
 pip install pyinstaller && python -m PyInstaller pdfviewer.spec   # build the exe
@@ -134,6 +134,7 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 | **Redact** | Frame an area, or give it a list of terms for the whole document: **delete and reflow** (following text closes the gap) or **redact in place** (layout unchanged). Zero matches is an error, never a silent no-op |
 | **Encrypt** | Open encrypted PDFs (RC4 40/128, AES-128, AES-256 R5/R6); set a password and permissions on export |
 | **Create** | Blank PDF from scratch (A4/A3/A5/Letter/Legal, landscape, 1–200 pages), opens straight into edit mode |
+| **Page finishing** | Diagonal watermark (tiled or centred; angle, opacity, size and colour), footer page numbers (six positions, start number, skip the first page); both can be limited to a page range. Saves a new file, never touches the original |
 | **Export** | One click (edits and annotations included, never overwrites), page ranges, split into chunks, merge documents |
 
 </details>
@@ -216,7 +217,7 @@ An honest list, no varnish:
 ## 🧪 Why trust it
 
 ```
-python run_tests.py   →  29 suites, 0 failures
+python run_tests.py   →  30 suites, 0 failures
 python check.py       →  front-end static checks all pass
 ```
 

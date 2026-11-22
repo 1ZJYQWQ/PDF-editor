@@ -5,7 +5,8 @@ import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
-FILES = ["geom.js", "core.js", "annot.js", "edit.js", "batch.js", "tabs.js", "update.js", "app.js"]
+FILES = ["geom.js", "core.js", "annot.js", "edit.js", "batch.js", "tabs.js",
+         "update.js", "textedit.js", "input.js", "app.js"]
 
 NODE_CANDIDATES = [
     r"C:\Users\zhangjiayang\.workbuddy\binaries\node\versions\22.22.2-3\node.exe",
@@ -131,6 +132,7 @@ def find_used(src):
     u |= set(re.findall(r'(?<![\w.$])([A-Za-z_$][\w$]*)\s*\(', src))
     u |= set(re.findall(r'(?<![\w.$])([A-Za-z_$][\w$]*)\s*\.\s*[A-Za-z_$]', src))
     u |= set(re.findall(r'(?<![\w.$])([A-Za-z_$][\w$]*)\s*\[', src))
+    u -= set(re.findall(r'(?:[{\[,;]|^)\s*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{', src, re.M))
     return u
 
 def find_exports(src):

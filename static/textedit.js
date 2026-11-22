@@ -2,9 +2,18 @@ import { t } from '/static/i18n.js';
 
 const ASCENT_FALLBACK = 0.88;
 
+let _mctx;
+function measureCtx() {
+  if (_mctx === undefined) {
+    try { _mctx = document.createElement('canvas').getContext('2d'); }
+    catch (e) { _mctx = null; }
+  }
+  return _mctx;
+}
+
 function measureFont(fontPx, family) {
   try {
-    const ctx = document.createElement('canvas').getContext('2d');
+    const ctx = measureCtx();
     if (!ctx) return null;
     ctx.font = `${fontPx}px ${family}`;
     const m = ctx.measureText('国');
@@ -13,6 +22,15 @@ function measureFont(fontPx, family) {
     if (asc > 0 && desc > 0) return { asc, desc };
   } catch (e) {  }
   return null;
+}
+
+function measureLineWidth(text, fontPx, family) {
+  try {
+    const ctx = measureCtx();
+    if (!ctx) return 0;
+    ctx.font = `${fontPx}px ${family}`;
+    return ctx.measureText(text).width;
+  } catch (e) { return 0; }
 }
 
 const FONT_STACK =
@@ -65,7 +83,20 @@ export function beginInlineEdit(host, para, opts = {}) {
   const firstBaseY = rows.length ? rows[0].y : para.y1;
 
   const left = x0 * sx;
-  const width = Math.max(fontPx * 2, (x1 - x0) * sx);
+  let width = Math.max(fontPx * 2, (x1 - x0) * sx);
+
+  const lineTexts = rows.length
+    ? rows.map(r => String(r.text || ''))
+    : [String(para.text || '')];
+  let needW = 0;
+  for (const s of lineTexts) {
+    if (!s) continue;
+    needW = Math.max(needW, measureLineWidth(s, fontPx, FONT_STACK));
+  }
+
+  if (needW) width = Math.max(width, needW + 2);
+  const roomW = cw - left;
+  if (width > roomW) width = Math.max(fontPx * 2, roomW);
 
   const baseScreenY = (ph - firstBaseY) * sy;
   const fm = measureFont(fontPx, FONT_STACK);

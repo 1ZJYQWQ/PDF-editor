@@ -495,10 +495,12 @@ export default {
   '裁剪页面': 'Crop pages',
   '裁剪页面…':
     'Crop pages…',
-  '上 (mm)': 'Top (mm)',
-  '下 (mm)': 'Bottom (mm)',
-  '左 (mm)': 'Left (mm)',
-  '右 (mm)': 'Right (mm)',
+  '上': 'Top',
+  '下': 'Bottom',
+  '左': 'Left',
+  '右': 'Right',
+  '单位毫米，0 = 不裁这一边': 'Millimetres; 0 leaves that side alone',
+  '拖框：框内保留': 'Drag a box — what is inside the box is kept',
   '四个边距都是 0，没有要裁的部分':
     'All four margins are 0 — there is nothing to crop',
   '；第 {v} 页有旋转，未裁剪': '; page {v} is rotated and was skipped',

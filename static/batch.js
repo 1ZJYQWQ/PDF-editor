@@ -572,6 +572,157 @@ async function runStamp() {
   }
 }
 
+const MM_TO_PX = 72 / 25.4;
+const CROP_MIN_PX = 20;
+
+let cropDrag = null;
+
+function cropRec() {
+  return (state.pages && state.pages[state.currentPage - 1]) || null;
+}
+
+function cropMm(id) {
+  const v = parseFloat($(id).value);
+  return isFinite(v) && v > 0 ? v : 0;
+}
+
+function paintCropPx(rec, x0, y0, x1, y1) {
+  const mask = rec.wrap.querySelector(':scope > .crop-mask');
+  if (!mask) return;
+  const parts = mask.querySelectorAll('.cm-part');
+  const frame = mask.querySelector('.cm-frame');
+  if (parts.length < 4 || !frame) return;
+
+  const W = rec.wrap.offsetWidth;
+  const H = rec.wrap.offsetHeight;
+  const l = Math.max(0, x0), t = Math.max(0, y0);
+  const r = Math.max(0, W - x1), b = Math.max(0, H - y1);
+  const iw = Math.max(0, W - l - r);
+  const ih = Math.max(0, H - t - b);
+
+  parts[0].style.cssText = `left:0;top:0;width:${W}px;height:${t}px`;
+  parts[1].style.cssText = `left:0;bottom:0;width:${W}px;height:${b}px`;
+  parts[2].style.cssText = `left:0;top:${t}px;width:${l}px;height:${ih}px`;
+  parts[3].style.cssText = `right:0;top:${t}px;width:${r}px;height:${ih}px`;
+  frame.style.cssText = `left:${l}px;top:${t}px;width:${iw}px;height:${ih}px`;
+}
+
+function updateCropMask() {
+  const pop = $('cropPop');
+  if (!pop || pop.hidden) return;
+  const rec = cropRec();
+  if (!rec || !rec.wrap) return;
+
+  ensureCropMask(rec);
+  if (cropDrag) return;
+
+  const k = (state.scale || 1) * MM_TO_PX;
+  const W = rec.wrap.offsetWidth;
+  const H = rec.wrap.offsetHeight;
+
+  let mt = cropMm('cropTop') * k;
+  let mb = cropMm('cropBottom') * k;
+  let ml = cropMm('cropLeft') * k;
+  let mr = cropMm('cropRight') * k;
+
+  const sv = mt + mb, sh = ml + mr;
+  if (sv > H - 2) { const s = (H - 2) / sv; mt *= s; mb *= s; }
+  if (sh > W - 2) { const s = (W - 2) / sh; ml *= s; mr *= s; }
+
+  paintCropPx(rec, ml, mt, W - mr, H - mb);
+}
+
+function ensureCropMask(rec) {
+  let mask = rec.wrap.querySelector(':scope > .crop-mask');
+  if (mask) return mask;
+
+  document.querySelectorAll('.crop-mask').forEach(m => m.remove());
+
+  mask = document.createElement('div');
+  mask.className = 'crop-mask';
+  mask.innerHTML = '<div class="cm-part"></div><div class="cm-part"></div>'
+    + '<div class="cm-part"></div><div class="cm-part"></div>'
+    + '<div class="cm-frame"></div>';
+  mask.style.pointerEvents = 'auto';
+  mask.style.cursor = 'crosshair';
+  mask.style.touchAction = 'none';
+  rec.wrap.appendChild(mask);
+  bindCropPicker(mask);
+  return mask;
+}
+
+function cropRelPos(e, rec) {
+  const b = rec.wrap.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(b.width, e.clientX - b.left)),
+    y: Math.max(0, Math.min(b.height, e.clientY - b.top)),
+  };
+}
+
+function bindCropPicker(mask) {
+  mask.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const rec = cropRec();
+    if (!rec) return;
+    const p = cropRelPos(e, rec);
+    cropDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    try { mask.setPointerCapture(e.pointerId); } catch (err) {  }
+    e.preventDefault();
+  });
+
+  mask.addEventListener('pointermove', (e) => {
+    if (!cropDrag) return;
+    const rec = cropRec();
+    if (!rec) return;
+    const p = cropRelPos(e, rec);
+    cropDrag.x1 = p.x;
+    cropDrag.y1 = p.y;
+    paintCropPx(rec, Math.min(cropDrag.x0, p.x), Math.min(cropDrag.y0, p.y),
+      Math.max(cropDrag.x0, p.x), Math.max(cropDrag.y0, p.y));
+    e.preventDefault();
+  });
+
+  const finish = (e) => {
+    if (!cropDrag) return;
+    const d = cropDrag;
+    cropDrag = null;
+    const rec = cropRec();
+    if (!rec) return;
+
+    const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1);
+    const y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
+
+    if (x1 - x0 < CROP_MIN_PX || y1 - y0 < CROP_MIN_PX) {
+      updateCropMask();
+      return;
+    }
+    writeCropNumbers(rec, x0, y0, x1, y1);
+    if (e && e.pointerId != null) {
+      try { mask.releasePointerCapture(e.pointerId); } catch (err) {  }
+    }
+  };
+  mask.addEventListener('pointerup', finish);
+  mask.addEventListener('pointercancel', finish);
+}
+
+function writeCropNumbers(rec, x0, y0, x1, y1) {
+  const k = (state.scale || 1) * MM_TO_PX;
+  const W = rec.wrap.offsetWidth;
+  const H = rec.wrap.offsetHeight;
+  const r1 = (v) => Math.round(Math.max(0, v) * 10) / 10;
+
+  $('cropTop').value = r1(y0 / k);
+  $('cropBottom').value = r1((H - y1) / k);
+  $('cropLeft').value = r1(x0 / k);
+  $('cropRight').value = r1((W - x1) / k);
+  updateCropMask();
+}
+
+function clearCropMask() {
+  cropDrag = null;
+  document.querySelectorAll('.crop-mask').forEach(m => m.remove());
+}
+
 function bindCrop() {
   const btn = $('btnCrop');
   const pop = $('cropPop');
@@ -580,15 +731,26 @@ function bindCrop() {
   btn.addEventListener('click', () => {
     if (pop.hidden) {
       placePop(pop, btn);
-      $('cropHint').textContent = state.pageCount
-        ? t('共 {pageCount} 页', { pageCount: state.pageCount })
-        : '';
-      $('cropTop').focus();
+
+      $('cropHint').textContent = t('拖框：框内保留');
+      updateCropMask();
     } else {
       pop.hidden = true;
+      clearCropMask();
     }
   });
-  $('cropCancel').addEventListener('click', () => { pop.hidden = true; });
+  $('cropCancel').addEventListener('click', () => {
+    pop.hidden = true;
+    clearCropMask();
+  });
+
+  for (const id of ['cropTop', 'cropBottom', 'cropLeft', 'cropRight']) {
+    const el = $(id);
+    if (el) {
+      el.addEventListener('input', updateCropMask);
+      el.addEventListener('change', updateCropMask);
+    }
+  }
   $('cropOk').addEventListener('click', runCrop);
 }
 

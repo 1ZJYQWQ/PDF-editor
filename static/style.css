@@ -2774,6 +2774,29 @@ body.edit-mode .viewer { padding-right: var(--drawer-w, 300px); }
 .rp-input.short { flex: 0 0 56px; width: 56px; }
 .rp-input.short + span, .rp-label > span { font-size: 11.5px; }
 
+#cropPop { width: 268px; }
+.crop-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: -2px 0 8px;
+}
+
+.crop-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+.crop-mask .cm-part {
+  position: absolute;
+  background: rgba(15, 23, 42, 0.42);
+}
+.crop-mask .cm-frame {
+  position: absolute;
+  border: 1.5px dashed #3b82f6;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.30);
+}
+
 #stampPop { width: 348px; }
 .rp-row { display: flex; gap: 8px; flex-wrap: wrap; }
 

@@ -996,32 +996,6 @@ body.edit-mode .toast {
   .btn .lbl { display: none; }
 }
 
-.color-picker {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 2px;
-}
-
-.color-dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  background: var(--c);
-  cursor: pointer;
-  padding: 0;
-  transition: transform 0.12s, border-color 0.12s;
-  position: relative;
-}
-
-.color-dot:hover { transform: scale(1.15); }
-
-.color-dot.on {
-  border-color: var(--text-primary);
-  box-shadow: 0 0 0 2px var(--bg-toolbar) inset;
-}
-
 .sel-menu {
   position: absolute;
   z-index: 60;
@@ -1643,18 +1617,6 @@ body.edit-mode .stage-bar {
   justify-content: center;
   align-content: flex-start;
   gap: 12px;
-}
-
-.viewer.annot-mode .text-layer { cursor: crosshair; }
-.viewer.annot-mode .page { cursor: crosshair; }
-
-.box-rubber {
-  position: absolute;
-  border: 1.5px dashed var(--accent);
-  background: rgba(37, 99, 235, 0.12);
-  border-radius: 3px;
-  pointer-events: none;
-  z-index: 10;
 }
 
 .btn.scrolling { background: var(--accent-soft); color: var(--accent); }

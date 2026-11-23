@@ -29,7 +29,6 @@ export function blankState() {
     hitIndex: -1,
     outlinMap: new Map(),
     viewMode: 'single',
-    annotMode: false,
     bookmarks: new Map(),
     contentPath: null,
     savedPath: null,
@@ -56,7 +55,6 @@ export const state = {
   hitIndex: -1,
   outlinMap: new Map(),
   viewMode: 'single',
-  annotMode: false,
 
   bookmarks: new Map(),
   bmSort: 'page',

@@ -224,7 +224,6 @@ const SHORTCUT_GROUPS = [
   {
     title: '标注与编辑',
     items: [
-      ['A', '标注模式'],
       ['E', '编辑模式'],
       ['B', '本页加书签'],
       ['Esc', '关闭浮层 / 退出模式'],
@@ -634,7 +633,7 @@ async function fillTab(pdf, name, docId, path) {
   els.zoomSelect.value = state.scaleMode;
 
   ['navGroup', 'navSep', 'zoomGroup', 'zoomSep', 'toolGroup', 'toolGroupSep',
-   'annotGroup', 'annotSep', 'editGroup', 'editSep',
+   'editGroup', 'editSep',
    'viewGroup', 'searchSep', 'fileGroup']
     .forEach(id => { els[id] && (els[id].hidden = false); });
   if (els.progressBar) els.progressBar.hidden = false;
@@ -738,7 +737,7 @@ function refreshChrome() {
   const total = state.pageCount + ((editState.pages && editState.pages.insert) || []).length;
 
   ['navGroup', 'navSep', 'zoomGroup', 'zoomSep', 'toolGroup', 'toolGroupSep',
-   'annotGroup', 'annotSep', 'editGroup', 'editSep',
+   'editGroup', 'editSep',
    'viewGroup', 'searchSep', 'fileGroup']
     .forEach(id => { if (els[id]) els[id].hidden = !has; });
   if (els.progressBar) els.progressBar.hidden = !has;
@@ -756,9 +755,6 @@ function refreshChrome() {
                              : String(state.searchHits.length))
       : '';
   }
-
-  els.viewer.classList.toggle('annot-mode', state.annotMode);
-  if (els.btnAnnotMode) els.btnAnnotMode.classList.toggle('on', state.annotMode);
 
   document.body.classList.toggle('dark', state.invert);
   if (els.btnDark) els.btnDark.classList.toggle('on', state.invert);
@@ -1734,7 +1730,6 @@ function gotoHit(index) {
 
 let pendingSel = null;
 let popAnnotId = null;
-let currentAnnotColor = 'yellow';
 let currentAnnotColorHex = '#fbbf24';
 let menuBusy = false;
 
@@ -2017,20 +2012,6 @@ function onEditDoubleClick(e) {
 
     e.preventDefault();
     openReplacePop(obj, e.clientX, e.clientY);
-  }
-}
-
-function setAnnotMode(on, silent = false) {
-  const next = !!on;
-  if (state.annotMode === next) return;
-  state.annotMode = next;
-  if (els.btnAnnotMode) els.btnAnnotMode.classList.toggle('on', next);
-  if (els.viewer) els.viewer.classList.toggle('annot-mode', next);
-
-  if (next && editState.on) setEditMode(false);
-
-  if (!silent) {
-    toast(next ? t('标注模式：拖拽可框选区域（已退出编辑）') : t('已退出标注模式'), 1600);
   }
 }
 
@@ -3047,86 +3028,6 @@ function closeAnnotPop() {
   popAnnotId = null;
 }
 
-let boxStart = null;
-let boxEl = null;
-
-function onBoxDown(e) {
-  if (!state.annotMode || !state.pdf) return;
-  if (e.button !== 0) return;
-  const page = e.target.closest('.page');
-  if (!page) return;
-
-  e.preventDefault();
-  const pageRect = page.getBoundingClientRect();
-  boxStart = {
-    page: parseInt(page.dataset.page, 10),
-    x: e.clientX - pageRect.left,
-    y: e.clientY - pageRect.top,
-    rect: pageRect,
-    el: page,
-  };
-  boxEl = document.createElement('div');
-  boxEl.className = 'box-rubber';
-  page.appendChild(boxEl);
-
-  const move = (ev) => {
-    if (!boxStart) return;
-    const x = Math.max(0, Math.min(ev.clientX - boxStart.rect.left, boxStart.rect.width));
-    const y = Math.max(0, Math.min(ev.clientY - boxStart.rect.top, boxStart.rect.height));
-    const left = Math.min(boxStart.x, x);
-    const top = Math.min(boxStart.y, y);
-    boxEl.style.left = left + 'px';
-    boxEl.style.top = top + 'px';
-    boxEl.style.width = Math.abs(x - boxStart.x) + 'px';
-    boxEl.style.height = Math.abs(y - boxStart.y) + 'px';
-  };
-
-  const up = (ev) => {
-    document.removeEventListener('mousemove', move);
-    document.removeEventListener('mouseup', up);
-    if (!boxStart) return;
-
-    const x = Math.max(0, Math.min(ev.clientX - boxStart.rect.left, boxStart.rect.width));
-    const y = Math.max(0, Math.min(ev.clientY - boxStart.rect.top, boxStart.rect.height));
-    const left = Math.min(boxStart.x, x);
-    const top = Math.min(boxStart.y, y);
-    const w = Math.abs(x - boxStart.x);
-    const h = Math.abs(y - boxStart.y);
-
-    if (boxEl) boxEl.remove();
-    const info = boxStart;
-    boxStart = null;
-    boxEl = null;
-
-    if (w < 12 || h < 12) return;
-
-    const an = {
-      id: uid(),
-      type: 'box',
-      color: currentAnnotColor,
-      page: info.page,
-      text: '',
-      note: '',
-      created: Date.now(),
-      rect: {
-        x: (left / info.rect.width) * 100,
-        y: (top / info.rect.height) * 100,
-        w: (w / info.rect.width) * 100,
-        h: (h / info.rect.height) * 100,
-      },
-    };
-    annState.items.push(an);
-    scheduleSave();
-    renderAnnotList();
-    repaintAnnotations();
-    updateProgressMarkers();
-    openAnnotPop(an.id);
-  };
-
-  document.addEventListener('mousemove', move);
-  document.addEventListener('mouseup', up);
-}
-
 let serverFiles = [];
 
 let mergeSel = [];
@@ -3401,21 +3302,6 @@ function bindToolbar() {
   els.stageSave && els.stageSave.addEventListener('click', saveStagePreview);
   els.stageDrop && els.stageDrop.addEventListener('click', exitStagePreview);
 
-  els.colorPicker.querySelectorAll('.color-dot').forEach(dot => {
-    dot.addEventListener('click', () => {
-      els.colorPicker.querySelectorAll('.color-dot').forEach(d => d.classList.remove('on'));
-      dot.classList.add('on');
-      currentAnnotColor = dot.dataset.color;
-      currentAnnotColorHex = dot.style.getPropertyValue('--c').trim() || '#fbbf24';
-    });
-  });
-
-  els.btnAnnotMode.addEventListener('click', () => {
-    setAnnotMode(!state.annotMode);
-  });
-
-  document.addEventListener('pdf:edit-on', () => setAnnotMode(false, true));
-
   els.btnViewSingle.addEventListener('click', () => applyViewMode('single'));
   els.btnViewDouble.addEventListener('click', () => applyViewMode('double'));
   els.btnScrollPlay.addEventListener('click', startAutoScroll);
@@ -3514,8 +3400,6 @@ function bindToolbar() {
     }
   });
 
-  els.viewer.addEventListener('mousedown', onBoxDown);
-
   els.annotActions.hidden = false;
   els.btnExportMd.addEventListener('click', () => {
     if (!state.docId) { toast(t('请先打开文档')); return; }
@@ -3612,7 +3496,6 @@ function bindToolbar() {
 
   els.viewer.addEventListener('dblclick', (e) => {
     if (e.defaultPrevented) return;
-    if (state.annotMode) return;
     if (!e.target.closest('.page')) return;
 
     if (dblclickMode(editState.on, editState.tool) === 'draw') return;
@@ -4063,13 +3946,11 @@ function bindToolbar() {
         if (els.sidePanel && !els.sidePanel.hidden) {
           e.preventDefault(); setEditMode(false); break;
         }
-        if (state.annotMode) setAnnotMode(false, true);
         break;
       }
       case 'r': case 'R': rotate(); break;
       case 'd': case 'D': toggleInvert(); break;
       case 'w': case 'W': applyScale('width'); els.zoomSelect.value = 'width'; break;
-      case 'a': case 'A': els.btnAnnotMode.click(); break;
       case 'e': case 'E': els.btnEditMode && els.btnEditMode.click(); break;
       case 'b': case 'B': toggleBookmark(); break;
       case '2': applyViewMode(state.viewMode === 'double' ? 'single' : 'double'); break;
@@ -4129,7 +4010,6 @@ function cacheAllEls() {
     'btnEncExportTop', 'btnEncExportPdf', 'encMask', 'encUser', 'encOwner',
     'encAlgo', 'encPrint', 'encCopy', 'encModify', 'encErr', 'encOk', 'encCancel',
 
-    'annotGroup', 'annotSep', 'btnAnnotMode', 'colorPicker',
     'viewGroup', 'btnViewSingle', 'btnViewDouble', 'btnScrollPlay',
     'btnBookmark',
     'panelAnnots', 'annotList', 'annotFilter', 'annotCount',

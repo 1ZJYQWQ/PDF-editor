@@ -126,7 +126,7 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 |---|---|
 | **Read** | Zoom, paging, single / two-page view, thumbnails, outline, search, bookmarks, invert colors |
 | **Tabs** | Several documents in one window, each keeping its own scroll position, zoom, edit mode and undo stack (`Ctrl+Tab` to cycle, `Ctrl+W` to close) |
-| **Annotate** | Highlight / underline / wavy / strikethrough / note / box → written as **native PDF comments**, still editable and deletable in Firefox or Acrobat after export |
+| **Annotate** | Highlight / underline / wavy / strikethrough / note → written as **native PDF comments**, still editable and deletable in Firefox or Acrobat after export |
 | **Edit** | Shape objects (rectangle / ellipse / line / text / whiteout), insert images and signatures (PNG / JPEG, transparency preserved), page management, replace in place |
 | **In-place text** | Double-click body text to edit. Font metrics measured live on canvas. Chinese **kinsoku** rules (`，。）】》」` hang past the margin, `（【《「` push to the next line) |
 | **Reflow** | Rewrite a paragraph → it re-wraps → whatever no longer fits continues onto the next page, and the content below moves with it |

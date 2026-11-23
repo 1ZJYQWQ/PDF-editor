@@ -496,6 +496,44 @@ export default {
   '跳到第 N 个标签': 'Jump to tab N',
   '关闭当前标签': 'Close current tab',
 
+  '裁剪页面': 'Crop pages',
+  '裁剪页面… — 裁掉四周留白或黑边，生成新文件（内容不删）':
+    'Crop pages… — trim margins or scanned borders into a new file (content is kept)',
+  '上 (mm)': 'Top (mm)',
+  '下 (mm)': 'Bottom (mm)',
+  '左 (mm)': 'Left (mm)',
+  '右 (mm)': 'Right (mm)',
+  '四个边距都是 0，没有要裁的部分':
+    'All four margins are 0 — there is nothing to crop',
+  '；第 {v} 页有旋转，未裁剪': '; page {v} is rotated and was skipped',
+  '在线文档：裁剪与涂黑的区别、单位说明':
+    'Online docs: cropping vs. redaction, and units',
+
+  '导出图片': 'Export image',
+  '导出图片… — 按选定分辨率导出 PNG / JPEG':
+    'Export image… — PNG / JPEG at the chosen resolution',
+  '格式': 'Format',
+  'PNG（无损）': 'PNG (lossless)',
+  'JPEG（体积小）': 'JPEG (smaller)',
+  '分辨率': 'Resolution',
+  '72 DPI（屏幕）': '72 DPI (screen)',
+  '150 DPI（草稿）': '150 DPI (draft)',
+  '200 DPI（常用）': '200 DPI (usual)',
+  '300 DPI（印刷）': '300 DPI (print)',
+  '全部页（不勾只导当前页）': 'All pages (unchecked: current page only)',
+  '导出中…': 'Exporting…',
+  '导出中 {i}/{n}': 'Exporting {i}/{n}',
+  '已导出图片': 'Image exported',
+  '已导出 {n} 张图片': 'Exported {n} images',
+
+  '这份文档有口令保护': 'This document is password-protected',
+  '「{name}」有口令保护，请输入密码':
+    '"{name}" is password-protected — enter the password',
+  '刷新预览失败：{v}': 'Could not refresh the preview: {v}',
+  '第 {n} 页已加书签': 'Bookmark added on page {n}',
+  '一行一个词，例如：&#10;张三&#10;13800000000&#10;某某科技有限公司':
+    'One term per line, e.g.:&#10;John Doe&#10;13800000000&#10;Acme Corp',
+
   '　原文由页面文字补全': ' Original text filled in from the page',
   '　⚠ 版面已变，之前画的 {staleRedact} 处涂黑框请重画': ' ⚠ Layout changed — please redraw the {staleRedact} redaction box(es)',
   '　⚠ 这些字用了替代字体，字形会与原文不同：{fallback}': ' ⚠ These characters use a substitute font and will look different: {fallback}',

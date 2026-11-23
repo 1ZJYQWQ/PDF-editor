@@ -841,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/table/drop_row", "/api/table/insert_row",
                          "/api/new", "/api/allow", "/api/image",
                          "/api/split", "/api/merge", "/api/print",
-                         "/api/stamp",
+                         "/api/stamp", "/api/crop",
                          "/api/unlock", "/api/upload"):
             return self.send_error_json(404, "未找到该路径")
         if not self.check_trusted_request(route, "POST"):
@@ -905,6 +905,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_merge(payload)
         if route == "/api/stamp":
             return self._post_stamp(payload)
+        if route == "/api/crop":
+            return self._post_crop(payload)
         if route == "/api/unlock":
             return self.api_unlock(payload)
         return self._post_export(payload)
@@ -1695,6 +1697,55 @@ class Handler(BaseHTTPRequestHandler):
             "name": os.path.basename(out_path),
             "pages": res.get("pages", 0),
             "missing": res.get("missing") or [],
+        })
+
+    def _post_crop(self, payload):
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        real, err = self._readable(src)
+        if err:
+            return err
+
+        spec = payload.get("spec")
+        if not isinstance(spec, dict):
+            return self.send_error_json(400, "spec 参数无效")
+        try:
+            total = sum(float(spec.get(k) or 0)
+                        for k in ("top", "right", "bottom", "left"))
+        except (TypeError, ValueError):
+            return self.send_error_json(400, "边距必须是数字")
+        if total <= 0:
+            return self.send_error_json(400, "四个边距都是 0，没有要裁的部分")
+
+        hint = payload.get("name")
+        stem = (hint.strip() if isinstance(hint, str) and hint.strip()
+                else os.path.splitext(os.path.basename(real))[0])
+        stem = re.sub(r'[\\/:*?"<>|]', "_", stem)[:60] or "文档"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        out_path = unique_out_path(
+            os.path.join(EXPORT_DIR, f"{stem}-已裁剪-{stamp}.pdf"))
+
+        try:
+            import pdfedit
+            with _edit_lock:
+                res = pdfedit.crop_pages(
+                    real, out_path, spec,
+                    password=str(payload.get("password") or "").encode("utf-8"))
+        except ValueError as exc:
+            return self.send_input_error(exc)
+        except Exception as exc:
+            return self.send_engine_error(exc, "裁剪失败: ")
+
+        print("[crop] pages=%s skipped=%s out=%s"
+              % (res.get("pages"), res.get("skipped"),
+                 os.path.basename(out_path)),
+              file=sys.stderr, flush=True)
+        self.send_json({
+            "ok": True,
+            "path": out_path,
+            "name": os.path.basename(out_path),
+            "pages": res.get("pages", 0),
+            "skipped": res.get("skipped") or [],
         })
 
     def _post_merge(self, payload):

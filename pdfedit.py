@@ -1961,3 +1961,88 @@ def apply_stamp(src_path, out_path, spec=None, password=b"", security=None):
         security = pdfbatch.doc_security(doc)
     build_pdf(doc, extra, out_path, security=security)
     return {"pages": touched, "missing": sorted(missing)}
+
+_MM_PT = 72.0 / 25.4
+
+def _mm_value(v):
+    if v is None or v == "":
+        return 0.0
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        raise ValueError("边距必须是数字")
+
+def _page_box(doc, page_ref, key, fallback):
+    box = doc.inherited(page_ref, key)
+    if isinstance(box, Ref):
+        box = doc.resolve(box)
+    if isinstance(box, list) and len(box) == 4:
+        v = [_num(x) for x in box]
+        return [min(v[0], v[2]), min(v[1], v[3]),
+                max(v[0], v[2]), max(v[1], v[3])]
+    return list(fallback)
+
+def crop_pages(src_path, out_path, spec=None, password=b"", security=None):
+    spec = spec or {}
+    margins = [_mm_value(spec.get(k)) for k in ("top", "right", "bottom", "left")]
+    if any(m < 0 or m > 500 for m in margins):
+        raise ValueError("边距要在 0 ~ 500 mm 之间")
+    if all(m <= 0 for m in margins):
+        raise ValueError("四个边距都是 0，没有要裁的部分")
+    top, right, bottom, left = [m * _MM_PT for m in margins]
+
+    import pdfbatch
+    doc = pdfbatch.open_doc(src_path, password)
+    refs = doc.page_refs()
+    total = len(refs)
+    if not total:
+        raise ValueError("这份文档没有页面")
+
+    try:
+        pages = set(pdfbatch.parse_pages(spec.get("pages"), total))
+    except Exception:
+        raise ValueError("页码范围写法不对：%s" % spec.get("pages"))
+
+    touched = 0
+    skipped = []
+    for idx, ref in enumerate(refs):
+        if (idx + 1) not in pages:
+            continue
+        page = doc.resolve(ref)
+        if not isinstance(page, dict):
+            skipped.append(idx + 1)
+            continue
+
+        rotate = doc.inherited(ref, "Rotate")
+        if isinstance(rotate, Ref):
+            rotate = doc.resolve(rotate)
+        try:
+            rot = int(rotate or 0) % 360
+        except (TypeError, ValueError):
+            rot = 0
+        if rot:
+            skipped.append(idx + 1)
+            continue
+
+        media = _page_box(doc, ref, "MediaBox", [0.0, 0.0, 595.0, 842.0])
+        box = _page_box(doc, ref, "CropBox", media)
+        x0 = max(media[0], box[0] + left)
+        y0 = max(media[1], box[1] + bottom)
+        x1 = min(media[2], box[2] - right)
+        y1 = min(media[3], box[3] - top)
+        if x1 - x0 < 20 or y1 - y0 < 20:
+            raise ValueError(
+                "第 %d 页裁完只剩 %.0f × %.0f pt，太小了（边距填多了）"
+                % (idx + 1, max(0.0, x1 - x0), max(0.0, y1 - y0)))
+        page["CropBox"] = [x0, y0, x1, y1]
+        touched += 1
+
+    if not touched:
+        if skipped:
+            raise ValueError("选中的 %d 页都有旋转，未裁剪" % len(skipped))
+        raise ValueError("没有一页需要处理")
+
+    if security is None:
+        security = pdfbatch.doc_security(doc)
+    build_pdf(doc, {}, out_path, security=security)
+    return {"pages": touched, "skipped": skipped}

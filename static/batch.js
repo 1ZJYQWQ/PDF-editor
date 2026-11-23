@@ -1,5 +1,5 @@
 import { t } from '/static/i18n.js';
-import { state, $, escapeHtml, toast , errText} from '/static/core.js';
+import { state, $, escapeHtml, toast , errText, pdfjsLib} from '/static/core.js';
 import { exportPdf, downloadServerFile } from '/static/edit.js';
 
 let hooks = {
@@ -15,6 +15,8 @@ export function initBatchUI(h) {
   bindTermRedact();
   bindRangeExport();
   bindStamp();
+  bindCrop();
+  bindImageExport();
 }
 
 const keyOf = (h) =>
@@ -570,6 +572,206 @@ async function runStamp() {
     $('stampHint').textContent = t('点文件名下载');
   } catch (e) {
     toast(e.message || t('生成失败'), 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+function bindCrop() {
+  const btn = $('btnCrop');
+  const pop = $('cropPop');
+  if (!btn || !pop) return;
+
+  btn.addEventListener('click', () => {
+    if (pop.hidden) {
+      placePop(pop, btn);
+      $('cropHint').textContent = state.pageCount
+        ? t('共 {pageCount} 页', { pageCount: state.pageCount })
+        : '';
+      $('cropTop').focus();
+    } else {
+      pop.hidden = true;
+    }
+  });
+  $('cropCancel').addEventListener('click', () => { pop.hidden = true; });
+  $('cropOk').addEventListener('click', runCrop);
+}
+
+async function runCrop() {
+  const src = state.contentPath || state.filePath;
+  if (!src) { toast(t('请先打开一个文档'), 1600); return; }
+
+  const spec = {
+    top: Number($('cropTop').value || 0),
+    bottom: Number($('cropBottom').value || 0),
+    left: Number($('cropLeft').value || 0),
+    right: Number($('cropRight').value || 0),
+    pages: ($('cropPages').value || '').trim(),
+  };
+  if (spec.top + spec.bottom + spec.left + spec.right <= 0) {
+    toast(t('四个边距都是 0，没有要裁的部分'), 2400);
+    $('cropTop').focus();
+    return;
+  }
+
+  const btn = $('cropOk');
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('生成中…');
+  try {
+    let d = null;
+    for (let tries = 0; ; tries++) {
+      const r = await fetch('/api/crop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: src, spec, name: state.fileName }),
+      });
+      d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) break;
+
+      if (d.needPassword && tries < 3) {
+        if (typeof hooks.askPassword !== 'function') {
+          throw new Error(errText(d) || t('这份文档有口令保护'));
+        }
+        const pwd = await hooks.askPassword(
+          t('「{name}」有口令保护，请输入密码', { name: state.fileName || '' }));
+        if (pwd === null) return;
+        if (!pwd) { toast(t('口令不能为空'), 1600); continue; }
+        const u = await fetch('/api/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: src, password: pwd }),
+        });
+        const ud = await u.json().catch(() => ({}));
+        if (!u.ok || !ud.ok) toast(t('口令不正确，请重试'), 2000);
+        continue;
+      }
+      throw new Error(errText(d) || t('生成失败 ({status})', { status: r.status }));
+    }
+
+    const skipped = d.skipped || [];
+    const tail = skipped.length
+      ? t('；第 {v} 页有旋转，未裁剪', { v: skipped.join('、') })
+      : '';
+    toast(t('已生成「{name}」，{pages} 页{tail}',
+      { name: d.name, pages: d.pages, tail }), 6000);
+
+    let box = $('cropPop').querySelector('.split-list');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'split-list';
+      $('cropPop').appendChild(box);
+    }
+    box.innerHTML = `
+      <a class="split-item" href="/api/file?download=1&path=${
+        encodeURIComponent(d.path)}" title="${escapeHtml(d.path)}">
+        ${escapeHtml(d.name)}
+      </a>`;
+    $('cropHint').textContent = t('点文件名下载');
+  } catch (e) {
+    toast(e.message || t('生成失败'), 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+const IMG_MAX_PIXELS = 4.2e7;
+
+function bindImageExport() {
+  const btn = $('btnImage');
+  const pop = $('imgPop');
+  if (!btn || !pop) return;
+
+  btn.addEventListener('click', () => {
+    if (pop.hidden) {
+      placePop(pop, btn);
+      $('imgHint').textContent = state.pageCount
+        ? t('共 {pageCount} 页', { pageCount: state.pageCount })
+        : '';
+    } else {
+      pop.hidden = true;
+    }
+  });
+  $('imgCancel').addEventListener('click', () => { pop.hidden = true; });
+  $('imgOk').addEventListener('click', runExportImage);
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 5000);
+}
+
+async function pageToBlob(pdf, num, scale, mime) {
+  const page = await pdf.getPage(num);
+
+  let s = scale;
+  const probe = page.getViewport({ scale: s, rotation: 0 });
+  if (probe.width * probe.height > IMG_MAX_PIXELS) {
+    s = scale * Math.sqrt(IMG_MAX_PIXELS / (probe.width * probe.height));
+  }
+  const vp = page.getViewport({ scale: s, rotation: 0 });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(vp.width);
+  canvas.height = Math.floor(vp.height);
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(b => (b ? resolve(b) : reject(new Error(t('导出失败')))),
+      mime, 0.92);
+  });
+}
+
+async function runExportImage() {
+  const pdf = state.pdf;
+  if (!pdf) { toast(t('请先打开一个文档'), 1600); return; }
+
+  const mime = $('imgFormat').value || 'image/png';
+  const dpi = Number($('imgDpi').value || 200);
+  const all = $('imgAllPages').checked;
+  const scale = dpi / 72;
+  const ext = mime === 'image/jpeg' ? 'jpg' : 'png';
+  const base = (state.fileName || 'page').replace(/\.pdf$/i, '');
+
+  const nums = all
+    ? Array.from({ length: state.pageCount }, (_, i) => i + 1)
+    : [state.currentPage];
+
+  const btn = $('imgOk');
+  const old = btn.textContent;
+  btn.disabled = true;
+  try {
+    for (let i = 0; i < nums.length; i++) {
+      const n = nums[i];
+      btn.textContent = nums.length > 1
+        ? t('导出中 {i}/{n}', { i: i + 1, n: nums.length })
+        : t('导出中…');
+      const blob = await pageToBlob(pdf, n, scale, mime);
+      const name = nums.length > 1
+        ? `${base}-${String(n).padStart(3, '0')}.${ext}`
+        : `${base}-第${n}页.${ext}`;
+      saveBlob(blob, name);
+
+      if (i < nums.length - 1) await new Promise(r => setTimeout(r, 450));
+    }
+    toast(nums.length > 1
+      ? t('已导出 {n} 张图片', { n: nums.length })
+      : t('已导出图片'), 3000);
+  } catch (e) {
+    toast(e.message || t('导出失败'), 5000);
   } finally {
     btn.disabled = false;
     btn.textContent = old;

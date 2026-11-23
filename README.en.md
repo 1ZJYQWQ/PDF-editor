@@ -134,7 +134,8 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 | **Redact** | Frame an area, or give it a list of terms for the whole document: **delete and reflow** (following text closes the gap) or **redact in place** (layout unchanged). Zero matches is an error, never a silent no-op |
 | **Encrypt** | Open encrypted PDFs (RC4 40/128, AES-128, AES-256 R5/R6); set a password and permissions on export |
 | **Create** | Blank PDF from scratch (A4/A3/A5/Letter/Legal, landscape, 1–200 pages), opens straight into edit mode |
-| **Page finishing** | Diagonal watermark (tiled or centred; angle, opacity, size and colour), footer page numbers (six positions, start number, skip the first page); both can be limited to a page range. Saves a new file, never touches the original |
+| **Page finishing** | Diagonal watermark (tiled or centred; angle, opacity, size and colour), footer page numbers (six positions, start number, skip the first page), and cropping (margins in millimetres; only the visible area changes). All three can be limited to a page range |
+| **Image export** | Re-rendered at 72 / 150 / 200 / 300 DPI to PNG or JPEG, current page or all pages |
 | **Export** | One click (edits and annotations included, never overwrites), page ranges, split into chunks, merge documents |
 
 </details>
@@ -217,7 +218,7 @@ An honest list, no varnish:
 ## 🧪 Why trust it
 
 ```
-python run_tests.py   →  30 suites, 0 failures
+python run_tests.py   →  31 suites, 0 failures
 python check.py       →  front-end static checks all pass
 ```
 

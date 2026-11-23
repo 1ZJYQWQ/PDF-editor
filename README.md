@@ -13,7 +13,7 @@
 [![Runtime deps](https://img.shields.io/badge/runtime%20deps-0-success?style=flat-square)](#)
 [![Offline](https://img.shields.io/badge/network-not%20required-2ea44f?style=flat-square)](#)
 [![Encryption](https://img.shields.io/badge/AES--256-R6-critical?style=flat-square)](#-加密不只是加个口令)
-[![Tests](https://img.shields.io/badge/tests-30%20suites%20local-brightgreen?style=flat-square)](#-它凭什么值得信任)
+[![Tests](https://img.shields.io/badge/tests-31%20suites%20local-brightgreen?style=flat-square)](#-它凭什么值得信任)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square)](LICENSE)
 
 [![Release](https://img.shields.io/github/v/release/1ZJYQWQ/PDF-editor?include_prereleases&style=flat-square&color=orange&label=release)](https://github.com/1ZJYQWQ/PDF-editor/releases)
@@ -85,7 +85,7 @@ python server.py --dir "你的 PDF 目录"
 常用命令：
 
 ```bash
-python run_tests.py        # 全部测试（30 个套件）
+python run_tests.py        # 全部测试（31 个套件）
 python check.py            # 前端静态自检
 python fontcheck.py x.ttf  # 换字体前体检
 pip install pyinstaller && python -m PyInstaller pdfviewer.spec   # 自己打 exe
@@ -132,7 +132,8 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 | **涂黑** | 框选，或给一串关键词全篇处理：**删掉并重排**（后面的字补位）或**涂黑留痕**（版面不动）。零命中直接报错，不静默跳过 |
 | **加密** | 打开加密 PDF（RC4 40/128、AES-128、AES-256 R5/R6）；导出时设口令与权限 |
 | **新建** | 从零生成空白 PDF（A4/A3/A5/Letter/Legal，可横向，1~200 页），建好直接进编辑模式 |
-| **页面加工** | 斜向水印（平铺 / 居中，角度、透明度、字号、颜色可调）、页脚页码（6 个位置、起始页、跳首页），两者都能限定页码范围；产物另存，原文件不动 |
+| **页面加工** | 斜向水印（平铺 / 居中，角度、透明度、字号、颜色可调）、页脚页码（6 个位置、起始页、跳首页）、页面裁剪（四边按毫米收，只改可见区域）；都能限定页码范围，产物另存 |
+| **导出图片** | 按 72 / 150 / 200 / 300 DPI 重新渲染成 PNG / JPEG，当前页或全部页 |
 | **导出** | 一键导出（编辑与批注一并写入，撞名不覆盖）、按页码范围、按份拆分、多份合并 |
 
 </details>
@@ -212,7 +213,7 @@ flowchart LR
 ## 🧪 它凭什么值得信任
 
 ```
-python run_tests.py   →  30 个套件，0 失败
+python run_tests.py   →  31 个套件，0 失败
 python check.py       →  前端静态自检全过
 ```
 

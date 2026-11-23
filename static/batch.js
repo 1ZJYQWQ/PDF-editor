@@ -260,12 +260,6 @@ function bindTermRedact() {
   if (sel) {
     const paint = () => {
       const del = sel.value === 'delete';
-      const hint = $('termHint');
-      if (hint) {
-        hint.textContent = del
-          ? t('删掉：文字消失、段落重新折行，不留黑块')
-          : t('涂黑：版面不动，盖一块黑（字形同样会被删）');
-      }
       const ok = $('termOk');
       if (ok) ok.textContent = del ? t('删除并另存为…') : t('涂黑并另存为…');
     };

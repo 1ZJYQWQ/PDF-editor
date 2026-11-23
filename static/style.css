@@ -2776,6 +2776,11 @@ body.edit-mode .viewer { padding-right: var(--drawer-w, 300px); }
 
 #stampPop { width: 348px; }
 .rp-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.rp-row.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .rp-row .rp-label { flex: 1 1 0; min-width: 0; margin-bottom: 4px; }
 .rp-row .rp-input.short { flex: 0 0 58px; width: 58px; }
 .rp-check {

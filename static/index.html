@@ -74,7 +74,7 @@
   </div>
   <div class="tb-sep" id="toolGroupSep" hidden></div>
   <div class="tb-group" id="annotGroup" hidden>
-    <button class="btn" id="btnAnnotMode" title="标注模式 (A) — 开启后可直接框选区域" data-i18n-title="标注模式 (A) — 开启后可直接框选区域">
+    <button class="btn" id="btnAnnotMode" title="标注模式 (A)" data-i18n-title="标注模式 (A)">
       <svg viewBox="0 0 24 24"><path d="M4 20l4-1 10-10a2.5 2.5 0 0 0-3.5-3.5L4.5 15.5z"/><path d="M14 7l3 3"/></svg>
       <span class="lbl" data-i18n="标注">标注</span>
     </button>
@@ -128,7 +128,7 @@
   <div class="tb-sep" id="searchSep" hidden></div>
   <div class="tb-group" id="fileGroup" hidden>
     <button class="btn" id="btnExportTop"
-      title="导出为新的 PDF — 含编辑内容、页面改动与批注（Ctrl+S）" data-i18n-title="导出为新的 PDF — 含编辑内容、页面改动与批注（Ctrl+S）">
+      title="导出 PDF (Ctrl+S)" data-i18n-title="导出 PDF (Ctrl+S)">
       <svg viewBox="0 0 24 24">
         <path d="M12 3v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 20h16"/>
       </svg>
@@ -138,27 +138,27 @@
       <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 17h12v4H6z"/></svg>
     </button>
     <button class="btn" id="btnEncExportTop"
-      title="加密导出… — 给导出的新文件加打开口令与权限" data-i18n-title="加密导出… — 给导出的新文件加打开口令与权限">
+      title="加密导出…" data-i18n-title="加密导出…">
       <svg viewBox="0 0 24 24">
         <rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/>
         <path d="M8 10.5V7.2a4 4 0 0 1 8 0v3.3"/>
       </svg>
     </button>
     <button class="btn" id="btnStamp"
-      title="水印 / 页码… — 整篇加斜向水印或页脚页码，生成新文件" data-i18n-title="水印 / 页码… — 整篇加斜向水印或页脚页码，生成新文件">
+      title="水印 / 页码…" data-i18n-title="水印 / 页码…">
       <svg viewBox="0 0 24 24">
         <rect x="3.5" y="4.5" width="17" height="15" rx="2"/>
         <path d="M6.5 15.8l2.4-3"/><path d="M10 16.4l3.2-4"/><path d="M13.6 16.8l3-3.6"/>
       </svg>
     </button>
     <button class="btn" id="btnCrop"
-      title="裁剪页面… — 裁掉四周留白或黑边，生成新文件（内容不删）" data-i18n-title="裁剪页面… — 裁掉四周留白或黑边，生成新文件（内容不删）">
+      title="裁剪页面…" data-i18n-title="裁剪页面…">
       <svg viewBox="0 0 24 24">
         <path d="M7 2.5v14.5h14.5"/><path d="M2.5 7h14.5v14.5"/>
       </svg>
     </button>
     <button class="btn" id="btnImage"
-      title="导出图片… — 按选定分辨率导出 PNG / JPEG" data-i18n-title="导出图片… — 按选定分辨率导出 PNG / JPEG">
+      title="导出图片…" data-i18n-title="导出图片…">
       <svg viewBox="0 0 24 24">
         <rect x="3.5" y="3.5" width="17" height="12" rx="1.8"/>
         <circle cx="8.3" cy="7.6" r="1.4"/>
@@ -250,16 +250,16 @@
           <button class="para-fold" id="paraFold" title="收起" data-i18n-title="收起">×</button>
         </div>
         <textarea class="tip-textarea" id="paraText" rows="8"
-          placeholder="修改这一段文字…（会自动重新折行，后面的内容跟着移动）" data-i18n-ph="修改这一段文字…（会自动重新折行，后面的内容跟着移动）"></textarea>
+          placeholder="修改这一段文字…" data-i18n-ph="修改这一段文字…"></textarea>
         <div class="tip-foot">
           <span class="para-hint" id="paraCount" data-i18n="0 字">0 字</span>
           <span class="ep-gap"></span>
           <button class="tip-btn" id="paraInsertAbove" hidden
-            title="在这一行上面插一行（复制这一行，改掉里面的字即可）。在第一行上用它就是加表头" data-i18n="上插一行" data-i18n-title="在这一行上面插一行（复制这一行，改掉里面的字即可）。在第一行上用它就是加表头">上插一行</button>
+            title="上插一行（复制本行）" data-i18n="上插一行" data-i18n-title="上插一行（复制本行）">上插一行</button>
           <button class="tip-btn" id="paraInsertBelow" hidden
-            title="在这一行下面插一行（复制这一行，改掉里面的字即可）" data-i18n="下插一行" data-i18n-title="在这一行下面插一行（复制这一行，改掉里面的字即可）">下插一行</button>
+            title="下插一行（复制本行）" data-i18n="下插一行" data-i18n-title="下插一行（复制本行）">下插一行</button>
           <button class="tip-btn danger" id="paraDropRow" hidden
-            title="删掉这一整行：文字和这条下边框一起消失，下面的内容往上走" data-i18n="删掉这一行" data-i18n-title="删掉这一整行：文字和这条下边框一起消失，下面的内容往上走">删掉这一行</button>
+            title="删掉这一行" data-i18n="删掉这一行" data-i18n-title="删掉这一行">删掉这一行</button>
           <button class="tip-btn" id="paraCancel" data-i18n="取消">取消</button>
           <button class="tip-btn primary" id="paraOk" data-i18n="更新预览">更新预览</button>
         </div>
@@ -271,11 +271,11 @@
           <svg viewBox="0 0 24 24"><path d="M5 3l14 7-6 1.5L10 19z"/></svg>
           <em data-i18n="选择">选择</em>
         </button>
-        <button class="ep-tool" data-tool="whiteout" title="涂白 — 盖住不需要的内容" data-i18n-title="涂白 — 盖住不需要的内容">
+        <button class="ep-tool" data-tool="whiteout" title="涂白" data-i18n-title="涂白">
           <svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="10" rx="1" fill="currentColor" stroke="none"/></svg>
           <em data-i18n="涂白">涂白</em>
         </button>
-        <button class="ep-tool" data-tool="text" title="文字 — 拖出文本框后输入" data-i18n-title="文字 — 拖出文本框后输入">
+        <button class="ep-tool" data-tool="text" title="文字" data-i18n-title="文字">
           <svg viewBox="0 0 24 24"><path d="M6 5h12"/><line x1="12" y1="5" x2="12" y2="19"/></svg>
           <em data-i18n="文字">文字</em>
         </button>
@@ -292,8 +292,8 @@
           <em data-i18n="直线">直线</em>
         </button>
         <button class="ep-tool" id="btnInsertImage"
-          title="图片 — 插入 PNG / JPEG（可拖动、拖四角缩放）"
-          data-i18n-title="图片 — 插入 PNG / JPEG（可拖动、拖四角缩放）">
+          title="图片"
+          data-i18n-title="图片">
           <svg viewBox="0 0 24 24">
             <rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/>
             <circle cx="9" cy="10" r="1.4" fill="currentColor" stroke="none"/>
@@ -302,7 +302,7 @@
           <em data-i18n="图片">图片</em>
         </button>
         <button class="ep-tool danger" data-tool="redact"
-          title="涂黑 — 永久销毁该区域的文字（不可逆！）" data-i18n-title="涂黑 — 永久销毁该区域的文字（不可逆！）">
+          title="涂黑（不可逆）" data-i18n-title="涂黑（不可逆）">
           <svg viewBox="0 0 24 24">
             <rect x="4" y="7" width="16" height="10" rx="1"
               fill="currentColor" stroke="none"/>
@@ -310,7 +310,7 @@
           <em data-i18n="涂黑">涂黑</em>
         </button>
         <button class="ep-tool replace" data-tool="replace"
-          title="原位替换 — 框选要改的文字，输入新文字（另存为新文件）" data-i18n-title="原位替换 — 框选要改的文字，输入新文字（另存为新文件）">
+          title="原位替换" data-i18n-title="原位替换">
           <svg viewBox="0 0 24 24">
             <path d="M4 8h12l-3-3M20 16H8l3 3" fill="none" stroke="currentColor"
               stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -318,7 +318,7 @@
           <em data-i18n="替换">替换</em>
         </button>
         <button class="ep-tool" data-tool="para"
-          title="改段落 — 点一下段落改文字，自动重新折行、后面的内容跟着移动（另存为新文件）" data-i18n-title="改段落 — 点一下段落改文字，自动重新折行、后面的内容跟着移动（另存为新文件）">
+          title="改段落" data-i18n-title="改段落">
           <svg viewBox="0 0 24 24">
             <path d="M5 6h14M5 11h9M5 16h14" fill="none" stroke="currentColor"
               stroke-width="2" stroke-linecap="round"/>
@@ -344,9 +344,9 @@
         <button class="ep-btn" id="btnRange"
           title="只导出指定页 / 按份拆分" data-i18n="范围…" data-i18n-title="只导出指定页 / 按份拆分">范围…</button>
         <button class="ep-btn primary" id="btnExportPdf"
-          title="导出 PDF — 与工具栏「导出」是同一个出口：含编辑、页面改动与批注（原文件不改动）" data-i18n="导出 PDF" data-i18n-title="导出 PDF — 与工具栏「导出」是同一个出口：含编辑、页面改动与批注（原文件不改动）">导出 PDF</button>
+          title="导出 PDF (Ctrl+S)" data-i18n="导出 PDF" data-i18n-title="导出 PDF (Ctrl+S)">导出 PDF</button>
         <button class="ep-btn" id="btnEncExportPdf"
-          title="加密导出… — 给新文件设打开口令、权限口令，并限制打印 / 复制 / 修改" data-i18n="加密导出…" data-i18n-title="加密导出… — 给新文件设打开口令、权限口令，并限制打印 / 复制 / 修改">加密导出…</button>
+          title="加密导出…" data-i18n="加密导出…" data-i18n-title="加密导出…">加密导出…</button>
         <span class="edit-hint" id="editSaveHint"></span>
       </div>
       <div class="ep-row ep-redact-row">
@@ -356,19 +356,19 @@
         <span class="ep-gap"></span>
         <span class="ep-redact-count" id="redactCount" data-i18n="0 处">0 处</span>
         <button class="ep-btn danger" id="btnTermRedact"
-          title="按关键词全篇删除（不可逆，另存为新文件）" data-i18n="按词删除…" data-i18n-title="按关键词全篇删除（不可逆，另存为新文件）">按词删除…</button>
+          title="按关键词删除（不可逆）" data-i18n="按词删除…" data-i18n-title="按关键词删除（不可逆）">按词删除…</button>
         <button class="ep-btn danger" id="btnRedactPdf"
-          title="执行涂黑并另存为新文件" data-i18n="涂黑并另存为…" data-i18n-title="执行涂黑并另存为新文件">涂黑并另存为…</button>
+          title="执行涂黑" data-i18n="涂黑并另存为…" data-i18n-title="执行涂黑">涂黑并另存为…</button>
       </div>
       <div class="ep-row ep-redact-row ep-replace-row">
         <span class="ep-label replace" data-i18n="替换">替换</span>
-        <span class="ep-warn" data-i18n="替换会把区域内原文改写成新文字（另存为新文件，原文件不变）">
-          替换会把区域内原文改写成新文字（另存为新文件，原文件不变）
+        <span class="ep-warn" data-i18n="替换会改写区域内的原文">
+          替换会改写区域内的原文
         </span>
         <span class="ep-gap"></span>
         <span class="ep-redact-count" id="replaceCount" data-i18n="0 处">0 处</span>
         <button class="ep-btn replace" id="btnReplacePdf"
-          title="执行原位替换并另存为新文件" data-i18n="替换并另存为…" data-i18n-title="执行原位替换并另存为新文件">替换并另存为…</button>
+          title="执行替换" data-i18n="替换并另存为…" data-i18n-title="执行替换">替换并另存为…</button>
       </div>
       <div class="batch-panel" id="batchPanel">
         <div class="bp-head">
@@ -381,7 +381,7 @@
             autocomplete="off">
         </div>
         <div class="bp-row">
-          <input class="bp-input" id="bpRepl" placeholder="替换为…（留空即删除这几个字）" data-i18n-ph="替换为…（留空即删除这几个字）"
+          <input class="bp-input" id="bpRepl" placeholder="替换为…（空＝删除）" data-i18n-ph="替换为…（空＝删除）"
             autocomplete="off">
         </div>
         <div class="bp-row bp-ops">
@@ -404,7 +404,7 @@
     </aside>
     <div class="text-input-pop" id="textPop" hidden>
       <textarea class="tip-textarea" id="tipText" rows="3"
-        placeholder="输入要添加的文字…（可多行）" data-i18n-ph="输入要添加的文字…（可多行）"></textarea>
+        placeholder="输入要添加的文字…" data-i18n-ph="输入要添加的文字…"></textarea>
       <div class="tip-foot">
         <span class="tip-size"><span data-i18n="字号">字号</span>
           <input type="number" id="tipSize" min="6" max="120" value="14">
@@ -416,7 +416,7 @@
     </div>
     <div class="text-input-pop" id="replaceTextPop" hidden>
       <textarea class="tip-textarea" id="replaceText" rows="3"
-        placeholder="输入要替换成的新文字…（可多行）" data-i18n-ph="输入要替换成的新文字…（可多行）"></textarea>
+        placeholder="输入要替换成的新文字…" data-i18n-ph="输入要替换成的新文字…"></textarea>
       <div class="tip-foot">
         <span class="ep-gap"></span>
         <button class="tip-btn" id="replaceCancel" data-i18n="取消">取消</button>
@@ -437,7 +437,7 @@
         </select>
       </label>
       <div class="tip-foot">
-        <span class="tip-hint" id="termHint" data-i18n="删掉：文字消失、段落重新折行，不留黑块">删掉：文字消失、段落重新折行，不留黑块</span>
+        <span class="tip-hint" id="termHint"></span>
         <span class="ep-gap"></span>
         <button class="tip-btn" id="termCancel" data-i18n="取消">取消</button>
         <button class="tip-btn danger" id="termOk" data-i18n="删除并另存为…">删除并另存为…</button>
@@ -447,7 +447,7 @@
       <div class="tip-title" data-i18n="导出范围 / 拆分">导出范围 / 拆分</div>
       <label class="rp-label"><span data-i18n="页码">页码</span>
         <input class="rp-input" id="rangeSpec" autocomplete="off"
-          placeholder="例如 1-3,5,8-（留空=全部）" data-i18n-ph="例如 1-3,5,8-（留空=全部）">
+          placeholder="1-3,5,8-（空＝全部）" data-i18n-ph="1-3,5,8-（空＝全部）">
       </label>
       <label class="rp-label"><span data-i18n="拆分">拆分</span>
         <input class="rp-input short" id="splitPer" type="number" min="1"
@@ -463,14 +463,14 @@
     </div>
     <div class="text-input-pop wide" id="stampPop" hidden>
       <a class="pop-help" href="https://github.com/1ZJYQWQ/PDF-editor/wiki/Stamps"
-        target="_blank" rel="noopener" title="在线文档：页码变量、参数说明、常见坑"
-        data-i18n-title="在线文档：页码变量、参数说明、常见坑">?</a>
-      <div class="tip-title with-help" data-i18n="页面加工（水印 / 页码）">页面加工（水印 / 页码）</div>
+        target="_blank" rel="noopener" title="在线文档"
+        data-i18n-title="在线文档">?</a>
+      <div class="tip-title with-help" data-i18n="水印 / 页码">水印 / 页码</div>
       <label class="rp-label"><span data-i18n="水印文字">水印文字</span>
         <input class="rp-input" id="stampWmText" autocomplete="off"
           placeholder="留空 = 不加" data-i18n-ph="留空 = 不加">
       </label>
-      <div class="rp-row">
+      <div class="rp-row grid2">
         <label class="rp-label"><span data-i18n="字号">字号</span>
           <input class="rp-input short" id="stampWmSize" type="number"
             min="0" max="400" value="0" title="0 = 按页宽自动" data-i18n-title="0 = 按页宽自动">
@@ -493,8 +493,8 @@
       <div class="stamp-sep"></div>
       <label class="rp-label"><span data-i18n="页码格式">页码格式</span>
         <input class="rp-input" id="stampPnFormat" value="{n} / {total}"
-          autocomplete="off" title="变量见 ?（{n} {total} {roman} {cn} 等）"
-          data-i18n-title="变量见 ?（{n} {total} {roman} {cn} 等）">
+          autocomplete="off" title="变量见 ?"
+          data-i18n-title="变量见 ?">
       </label>
       <div class="rp-row">
         <label class="rp-label"><span data-i18n="位置">位置</span>
@@ -519,7 +519,7 @@
       <div class="stamp-sep"></div>
       <label class="rp-label"><span data-i18n="页码范围">页码范围</span>
         <input class="rp-input" id="stampPages" autocomplete="off"
-          placeholder="1-3,5（空 = 全部）" data-i18n-ph="1-3,5（空 = 全部）">
+          placeholder="1-3,5（空＝全部）" data-i18n-ph="1-3,5（空＝全部）">
       </label>
       <div class="tip-foot">
         <span class="tip-hint" id="stampHint"></span>
@@ -530,8 +530,8 @@
     </div>
     <div class="text-input-pop" id="cropPop" hidden>
       <a class="pop-help" href="https://github.com/1ZJYQWQ/PDF-editor/wiki/Stamps"
-        target="_blank" rel="noopener" title="在线文档：裁剪与涂黑的区别、单位说明"
-        data-i18n-title="在线文档：裁剪与涂黑的区别、单位说明">?</a>
+        target="_blank" rel="noopener" title="在线文档"
+        data-i18n-title="在线文档">?</a>
       <div class="tip-title with-help" data-i18n="裁剪页面">裁剪页面</div>
       <div class="rp-row">
         <label class="rp-label"><span data-i18n="上 (mm)">上 (mm)</span>
@@ -551,7 +551,7 @@
       </div>
       <label class="rp-label"><span data-i18n="页码范围">页码范围</span>
         <input class="rp-input" id="cropPages" autocomplete="off"
-          placeholder="1-3,5（空 = 全部）" data-i18n-ph="1-3,5（空 = 全部）">
+          placeholder="1-3,5（空＝全部）" data-i18n-ph="1-3,5（空＝全部）">
       </label>
       <div class="tip-foot">
         <span class="tip-hint" id="cropHint"></span>
@@ -657,7 +657,7 @@
           <input class="pw-input" id="encUser" type="password"
                  autocomplete="new-password" spellcheck="false"
                  data-i18n-ph="至少 1 个字符，建议 8 位以上" placeholder="至少 1 个字符，建议 8 位以上">
-          <label class="pw-label enc-gap" for="encOwner" data-i18n="权限口令（可选：用来解除下面的限制）">权限口令（可选：用来解除下面的限制）</label>
+          <label class="pw-label enc-gap" for="encOwner" data-i18n="权限口令（可选）">权限口令（可选）</label>
           <input class="pw-input" id="encOwner" type="password"
                  autocomplete="new-password" spellcheck="false"
                  data-i18n-ph="留空则与打开口令相同" placeholder="留空则与打开口令相同">
@@ -684,8 +684,8 @@
             </label>
           </div>
           <div class="pw-err" id="encErr" hidden></div>
-          <p class="pw-note" data-i18n="口令只在本机使用，不会上传、不写日志。口令丢了这份文件就再也打不开 —— 没有找回途径。打开口令是真正的加密；打印 / 复制 / 修改是阅读器层面的约定，能挡随手操作，挡不住专门的破解工具。">
-            口令只在本机使用，不会上传、不写日志。口令丢了这份文件就再也打不开 —— 没有找回途径。打开口令是真正的加密；打印 / 复制 / 修改是阅读器层面的约定，能挡随手操作，挡不住专门的破解工具。
+          <p class="pw-note" data-i18n="口令只在本机使用，不上传、不写日志；丢了打不开。授权位是阅读器层面的约定，不是加密。">
+            口令只在本机使用，不上传、不写日志；丢了打不开。授权位是阅读器层面的约定，不是加密。
           </p>
         </div>
         <div class="pw-actions">
@@ -771,7 +771,7 @@
         </label>
       </div>
       <div class="tip-foot">
-        <span class="tip-hint" data-i18n="建好后用左侧工具加文字 / 图形，最后点「保存为 PDF」">建好后用左侧工具加文字 / 图形，最后点「保存为 PDF」</span>
+        <span class="tip-hint" data-i18n="建好后用左侧工具编辑">建好后用左侧工具编辑</span>
         <span class="ep-gap"></span>
         <button class="tip-btn" id="newCancel" data-i18n="取消">取消</button>
         <button class="tip-btn primary" id="newOk" data-i18n="新建">新建</button>

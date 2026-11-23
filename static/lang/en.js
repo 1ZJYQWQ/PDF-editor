@@ -117,7 +117,7 @@ export default {
   '标注保存失败：': 'Could not save annotations: ',
   '本文档自带 {length} 条 PDF 注释，已列入左侧「标注」（只读）': 'This document carries {length} native PDF comment(s); they are listed under Annotations (read-only)',
   '批注换算失败，导出将不含批注：': 'Could not convert annotations; the export will not include them: ',
-  '标注模式 (A) — 开启后可直接框选区域': 'Annotation mode (A) — drag to select an area',
+  '标注模式 (A)': 'Annotate (A)',
   '标注模式：拖拽可框选区域（已退出编辑）': 'Annotation mode — drag to select an area (editing turned off)',
   '已退出标注模式': 'Annotation mode off',
 
@@ -129,9 +129,9 @@ export default {
   '选择 / 删除对象': 'Select / delete objects',
   '涂白': 'Whiteout',
   '涂白块': 'White box',
-  '涂白 — 盖住不需要的内容': 'Whiteout — cover up what you don\'t need',
+  '涂白': 'Whiteout — cover up what you don\'t need',
   '文字': 'Text',
-  '文字 — 拖出文本框后输入': 'Text — drag a box, then type',
+  '文字': 'Text — drag a box, then type',
   '矩形': 'Rectangle',
   '矩形框': 'Rectangle',
   '椭圆': 'Ellipse',
@@ -180,22 +180,22 @@ export default {
 
   '涂黑': 'Redact',
   '涂黑区域': 'Redaction area',
-  '涂黑 — 永久销毁该区域的文字（不可逆！）': 'Redact — permanently destroy the text in an area (cannot be undone)',
+  '涂黑（不可逆）': 'Redact (irreversible)',
   '替换': 'Replace',
   '替换文字': 'Replacement text',
   '替换文字不能为空': 'Replacement text cannot be empty',
   '已设置替换文字': 'Replacement text set',
   '选区已失效，请重新选择文字': 'The selection is no longer valid — select the text again',
   '已框选替换区域，请输入要替换成的新文字': 'Area selected — enter the text to replace it with',
-  '原位替换 — 框选要改的文字，输入新文字（另存为新文件）': 'Replace in place — select the text, type the new text (saved as a new file)',
-  '替换会把区域内原文改写成新文字（另存为新文件，原文件不变）': 'Replaces the selected text in place and saves a new file; the original is untouched',
+  '原位替换': 'Replace text',
+  '替换会改写区域内的原文': 'Replaces the selected text in place',
   '已标记涂黑区域，点「涂黑并另存为…」才会真正删除文字': 'Area marked — click "Redact and save as…" to actually remove the text',
   '还没有涂黑区域，先用「涂黑」工具框住要销毁的内容': 'No redaction area yet — frame what you want destroyed with the Redact tool',
   '还没有替换区域，先用「替换」工具框住要改的文字并输入新文字': 'No replacement area yet — frame the text with the Replace tool and type the new text',
   '确认执行涂黑？': 'Run redaction?',
   '确认涂黑': 'Redact',
-  '执行涂黑并另存为新文件': 'Redact and save as a new file',
-  '执行原位替换并另存为新文件': 'Replace in place and save as a new file',
+  '执行涂黑': 'Run redaction',
+  '执行替换': 'Run replacement',
   '涂黑会<strong>永久删除</strong>区域内文字，不可撤销': 'Redaction <strong>permanently removes</strong> the text in this area. This cannot be undone.',
   '即将<strong>永久删除</strong>以下区域内的文字内容：': 'About to <strong>permanently delete</strong> the text in these areas:',
   '此操作<strong>不可撤销</strong>，被删除的文字会从文件里彻底移除，无法通过复制、文本提取或字符串搜索找回。': 'This <strong>cannot be undone</strong>. The text is stripped from the file itself — it cannot be recovered by copying, text extraction, or searching the bytes.',
@@ -218,10 +218,10 @@ export default {
   '下插一行': 'Row below',
   '加表头': 'Add header',
   '删掉第 {v} 行': 'Delete row {v}',
-  '删掉这一行': 'Delete row',
-  '在这一行上面插一行（复制这一行，改掉里面的字即可）。在第一行上用它就是加表头': 'Insert a row above this one (a copy — just edit its text). On the first row, this adds a header.',
-  '在这一行下面插一行（复制这一行，改掉里面的字即可）': 'Insert a row below this one (a copy — just edit its text)',
-  '删掉这一整行：文字和这条下边框一起消失，下面的内容往上走': 'Delete this whole row: its text and bottom border go away and everything below moves up',
+  '删掉这一行': 'Delete this row',
+  '上插一行（复制本行）': 'Insert row above (a copy of this row)',
+  '下插一行（复制本行）': 'Insert row below (a copy of this row)',
+  '删掉这一行': 'Delete this whole row: its text and bottom border go away and everything below moves up',
   '在上面插入一行？\\n\\n': 'Insert a row above?\\n\\n',
   '在下面插入一行？\\n\\n': 'Insert a row below?\\n\\n',
   '· 新行是**这一行的副本**，插完直接点它、改掉里面的文字即可；\\n': '· The new row is a copy — click it and edit the text.\\n',
@@ -261,8 +261,8 @@ export default {
   '保存为 PDF': 'Save as PDF',
   '导出': 'Export',
   '导出 PDF': 'Export PDF',
-  '导出为新的 PDF — 含编辑内容、页面改动与批注（Ctrl+S）': 'Export as a new PDF — includes edits, page changes and annotations (Ctrl+S)',
-  '导出 PDF — 与工具栏「导出」是同一个出口：含编辑、页面改动与批注（原文件不改动）': 'Export PDF — same as Export in the toolbar: edits, page changes and annotations (the original file is untouched)',
+  '导出 PDF (Ctrl+S)': 'Export PDF (Ctrl+S)',
+  '导出 PDF (Ctrl+S)': 'Export PDF — same as Export in the toolbar: edits, page changes and annotations (the original file is untouched)',
   '「导出 PDF」不含涂黑 / 替换。要保存它们请点对应的「并另存为…」': 'Export PDF does not include redactions or replacements. Use their "and save as…" buttons for those.',
   '你画了 {v}，但「导出 PDF」不包含这些操作。\n\n': 'You drew {v}, but Export PDF does not include that.\\n\\n',
   '· 要连它们一起保存：先取消，点对应的「并另存为…」。\\n': '· To keep them too: cancel, then use the matching "and save as…" button.\\n',
@@ -372,8 +372,6 @@ export default {
   '服务端没有返回预览位置': 'The server did not return a preview path',
   '已替换 {edits} 段（{occ} 处）': 'Replaced {edits} paragraph(s), {occ} occurrence(s)',
   '；跳过：{v}': '; skipped: {v}',
-  '删掉：文字消失、段落重新折行，不留黑块': 'Delete: the text disappears and the paragraph re-wraps — no black box',
-  '涂黑：版面不动，盖一块黑（字形同样会被删）': 'Redact: layout stays put, a black box is drawn (the glyphs are removed too)',
   '删除并另存为…': 'Delete and save as…',
   '涂黑并另存为…': 'Redact and save as…',
   '先输入要删除的词（一行一个）': 'Enter the terms to delete, one per line',
@@ -437,22 +435,22 @@ export default {
   '页数': 'Pages',
   '页': 'pages',
   '横向': 'Landscape',
-  '建好后用左侧工具加文字 / 图形，最后点「保存为 PDF」': 'Add text or shapes from the tools, then click "Save as PDF"',
+  '建好后用左侧工具编辑': 'Then edit with the tools on the left',
   '新建空白 PDF (N)': 'New blank PDF (N)',
-  '改段落 — 点一下段落改文字，自动重新折行、后面的内容跟着移动（另存为新文件）': 'Paragraph edit — click a paragraph to change its text; it re-wraps and later content shifts (saved as a new file)',
+  '改段落': 'Edit paragraph',
   '只导出指定页 / 按份拆分': 'Export selected pages, or split into chunks',
-  '按关键词全篇删除（不可逆，另存为新文件）': 'Delete by keyword across the document (irreversible; saves a new file)',
-  '修改这一段文字…（会自动重新折行，后面的内容跟着移动）': 'Edit this paragraph… (re-wraps automatically; later content shifts)',
+  '按关键词删除（不可逆）': 'Delete keyword matches (irreversible)',
+  '修改这一段文字…': 'Edit this paragraph…',
   '查找内容…': 'Find…',
-  '替换为…（留空即删除这几个字）': 'Replace with… (leave empty to delete)',
-  '输入要添加的文字…（可多行）': 'Text to add… (multiple lines OK)',
-  '输入要替换成的新文字…（可多行）': 'Replacement text… (multiple lines OK)',
-  '例如 1-3,5,8-（留空=全部）': 'e.g. 1-3,5,8- (empty = all)',
+  '替换为…（空＝删除）': 'Replace with… (empty = delete)',
+  '输入要添加的文字…': 'Text to add…',
+  '输入要替换成的新文字…': 'New text…',
+  '1-3,5,8-（空＝全部）': 'e.g. 1-3,5,8- (empty = all)',
   '按关键词删除<span>不可逆</span>': 'Delete by keyword<span>irreversible</span>',
   '一行一个词，例如：\n张三\n13800000000\n某某科技有限公司': 'One term per line, e.g.:\nJohn Doe\n13800000000\nAcme Corp',
 
-  '水印 / 页码… — 整篇加斜向水印或页脚页码，生成新文件': 'Watermark / page numbers… — add a diagonal watermark or footer numbers and save a new file',
-  '页面加工（水印 / 页码）': 'Page finishing (watermark / page numbers)',
+  '水印 / 页码…': 'Watermark / page numbers…',
+  '水印 / 页码': 'Watermark / page numbers',
   '水印文字': 'Watermark text',
   '留空 = 不加': 'Empty = skip',
   '颜色': 'Colour',
@@ -471,7 +469,7 @@ export default {
   '起始页': 'Start at',
   '首页不加页码': 'Skip the first page',
   '页码范围': 'Page range',
-  '例如 1-3,5（留空 = 全部）': 'e.g. 1-3,5 (empty = all)',
+  '1-3,5（空＝全部）': 'e.g. 1-3,5 (empty = all)',
   '生成新文件': 'Create new file',
   '生成中…': 'Working…',
   '水印和页码都是空的，没什么可加': 'Both the watermark and the page number format are empty',
@@ -485,9 +483,7 @@ export default {
 
   '平铺整页': 'Tile across page',
   '不勾 = 只在页面正中放一个': 'Unchecked: one watermark in the centre only',
-  '在线文档：页码变量、参数说明、常见坑': 'Online docs: page-number variables, options and pitfalls',
-  '变量见 ?（{n} {total} {roman} {cn} 等）': 'See ? for variables ({n} {total} {roman} {cn}, …)',
-  '1-3,5（空 = 全部）': '1-3,5 (empty = all)',
+  '变量见 ?': 'See ? for variables',
   '共 {pageCount} 页': '{pageCount} pages',
   '点文件名下载': 'Click the file name to download',
   '在线文档': 'Online docs',
@@ -497,8 +493,8 @@ export default {
   '关闭当前标签': 'Close current tab',
 
   '裁剪页面': 'Crop pages',
-  '裁剪页面… — 裁掉四周留白或黑边，生成新文件（内容不删）':
-    'Crop pages… — trim margins or scanned borders into a new file (content is kept)',
+  '裁剪页面…':
+    'Crop pages…',
   '上 (mm)': 'Top (mm)',
   '下 (mm)': 'Bottom (mm)',
   '左 (mm)': 'Left (mm)',
@@ -506,12 +502,10 @@ export default {
   '四个边距都是 0，没有要裁的部分':
     'All four margins are 0 — there is nothing to crop',
   '；第 {v} 页有旋转，未裁剪': '; page {v} is rotated and was skipped',
-  '在线文档：裁剪与涂黑的区别、单位说明':
-    'Online docs: cropping vs. redaction, and units',
 
   '导出图片': 'Export image',
-  '导出图片… — 按选定分辨率导出 PNG / JPEG':
-    'Export image… — PNG / JPEG at the chosen resolution',
+  '导出图片…':
+    'Export image…',
   '格式': 'Format',
   'PNG（无损）': 'PNG (lossless)',
   'JPEG（体积小）': 'JPEG (smaller)',
@@ -568,7 +562,7 @@ export default {
   '去下载': 'Open the download page',
 
   '图片': 'Image',
-  '图片 — 插入 PNG / JPEG（可拖动、拖四角缩放）':
+  '图片':
     'Image — insert a PNG / JPEG (drag to move, drag corners to resize)',
   '只支持 PNG 和 JPEG 图片': 'Only PNG and JPEG images are supported',
   '读取文件失败': 'Could not read the file',
@@ -642,16 +636,16 @@ export default {
     'This file has no on-disk copy yet, so it cannot be edited',
 
   '加密导出': 'Encrypt on export',
-  '加密导出…': 'Encrypt…',
-  '加密导出… — 给导出的新文件加打开口令与权限':
+  '加密导出…': 'Encrypted export…',
+  '加密导出…':
     'Encrypt on export — add an open password and permissions to the new file',
-  '加密导出… — 给新文件设打开口令、权限口令，并限制打印 / 复制 / 修改':
+  '加密导出…':
     'Encrypt on export — set open/owner passwords and restrict printing, copying and editing',
   '打开口令（没有它打不开这份文件）':
     'Open password (the file cannot be opened without it)',
   '至少 1 个字符，建议 8 位以上': 'At least 1 character; 8+ is recommended',
-  '权限口令（可选：用来解除下面的限制）':
-    'Owner password (optional: lifts the restrictions below)',
+  '权限口令（可选）':
+    'Permissions password (optional)',
   '留空则与打开口令相同': 'Leave empty to use the open password',
   '加密强度': 'Encryption',
   'AES-256（推荐）': 'AES-256 (recommended)',
@@ -659,8 +653,8 @@ export default {
   '允许别人做什么': 'Allow the recipient to',
   '复制文字': 'Copy text',
   '修改内容': 'Edit content',
-  '口令只在本机使用，不会上传、不写日志。口令丢了这份文件就再也打不开 —— 没有找回途径。打开口令是真正的加密；打印 / 复制 / 修改是阅读器层面的约定，能挡随手操作，挡不住专门的破解工具。':
-    'Passwords stay on this machine — never uploaded, never logged. Lose the password and the file can never be opened again: there is no recovery. The open password is real encryption; the print/copy/edit bits are reader-level flags that stop casual use, not a determined cracker.',
+  '口令只在本机使用，不上传、不写日志；丢了打不开。授权位是阅读器层面的约定，不是加密。':
+    'Passwords stay on this machine — never uploaded, never logged. Lose it and the file cannot be opened again. The permission flags are a reader-level convention, not encryption.',
   '打开口令不能为空 —— 空口令等于没有加密':
     'The open password cannot be empty — an empty password is no encryption at all',
   '打开口令太长：{v} 字节，最多 {max} 字节（1 个汉字算 3 字节）':

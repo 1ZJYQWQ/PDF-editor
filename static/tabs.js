@@ -5,6 +5,8 @@ import {
   editState, snapshotHistory, restoreHistory, syncEditModeUI,
 } from '/static/edit.js';
 
+import { snapshotForm, restoreForm } from '/static/formcreate.js';
+
 let host = null;
 const tabs = [];
 let activeId = null;
@@ -36,6 +38,7 @@ function resetAll() {
   Object.assign(annState, blankAnn());
   Object.assign(editState, blankEdit());
   restoreHistory(null);
+  restoreForm(null);
 }
 
 export function initTabs() {
@@ -80,6 +83,7 @@ function takeSnap() {
     ann: { ...annState },
     edit: { ...editState },
     hist: snapshotHistory(),
+    form: snapshotForm(),
     scroll: { top: els.viewer.scrollTop, left: els.viewer.scrollLeft },
     query: els.searchInput ? els.searchInput.value : '',
     count: els.searchCount ? els.searchCount.textContent : '',
@@ -92,6 +96,7 @@ function applySnap(snap) {
   Object.assign(annState, snap.ann);
   Object.assign(editState, snap.edit);
   restoreHistory(snap.hist);
+  restoreForm(snap.form);
 }
 
 function showPane(tab, restoreScroll = true) {

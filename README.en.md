@@ -126,7 +126,7 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 |---|---|
 | **Read** | Zoom, paging, single / two-page view, thumbnails, outline, search, bookmarks, invert colors |
 | **Tabs** | Several documents in one window, each keeping its own scroll position, zoom, edit mode and undo stack (`Ctrl+Tab` to cycle, `Ctrl+W` to close) |
-| **Annotate** | Highlight / underline / wavy / strikethrough / note → written as **native PDF comments**, still editable and deletable in Firefox or Acrobat after export |
+| **Annotate** | Highlight / underline / wavy / strikethrough / note / callout box → written as **native PDF comments**, still editable and deletable in Firefox or Acrobat after export |
 | **Edit** | Shape objects (rectangle / ellipse / line / text / whiteout), insert images and signatures (PNG / JPEG, transparency preserved), page management, replace in place |
 | **In-place text** | Double-click body text to edit. Font metrics measured live on canvas. Chinese **kinsoku** rules (`，。）】》」` hang past the margin, `（【《「` push to the next line) |
 | **Reflow** | Rewrite a paragraph → it re-wraps → whatever no longer fits continues onto the next page, and the content below moves with it |
@@ -208,7 +208,7 @@ An honest list, no varnish:
 |---|---|
 | Scanned documents | Not supported. Redaction can't touch text inside images — that needs OCR |
 | Whole-document reflow | Not supported (tables can be edited cell by cell and rows deleted; reflowing everything needs a real layout engine) |
-| Form fields | Neither filling nor creating (a signature can be pasted as a transparent PNG, but that is a picture, not a verifiable signature field) |
+| Form fields | Filling (text / checkbox) and creating new fields work; dropdowns, calculated fields and XFA are not supported. A signature can only be pasted as an image — that is a picture, not a verifiable signature field |
 | Insert images | PNG / JPEG only. CMYK JPEG, 16-bit and interlaced PNGs are rejected with a hint to re-save |
 | Edited paragraphs | Glyphs are substituted with a standard font, so they differ subtly from the surrounding text |
 | Platforms | Packages are Windows-only; the source runs anywhere |

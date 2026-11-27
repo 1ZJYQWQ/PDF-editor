@@ -7,7 +7,7 @@ export function isTypingTarget(el) {
   return !!(el.closest && el.closest('[contenteditable="true"], .inline-edit'));
 }
 
-const MODAL_IDS = ['encMask', 'pwMask', 'redactConfirm'];
+const MODAL_IDS = ['encMask', 'pwMask', 'redactConfirm', 'signMask'];
 
 export function topModal(doc = document) {
   for (let i = MODAL_IDS.length - 1; i >= 0; i -= 1) {
@@ -17,7 +17,7 @@ export function topModal(doc = document) {
   return null;
 }
 
-const POPUP_IDS = ['textPop', 'replaceTextPop', 'annotPop', 'selMenu'];
+const POPUP_IDS = ['textPop', 'replaceTextPop', 'annotPop', 'selMenu', 'boxPop'];
 
 export function topPopup(doc = document) {
   for (let i = POPUP_IDS.length - 1; i >= 0; i -= 1) {

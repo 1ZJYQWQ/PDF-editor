@@ -1497,11 +1497,36 @@ def apply_edits(src_path, out_path, edits, image_dir=None, security=None):
         from pdfannot import apply_annotations
         annot_stat = apply_annotations(doc, refs, anns)
 
+    create_stat = {"created": 0, "names": [], "skipped": []}
+    form_stat = {"filled": 0, "skipped": []}
+    delete_stat = {"deleted": 0, "names": [], "missing": []}
+    new_fields = edits.get("createFields") or []
+    forms = edits.get("forms") or {}
+    del_fields = edits.get("deleteFields") or []
+    if new_fields or forms or del_fields:
+        import pdf_form
+        if del_fields:
+            delete_stat = pdf_form.delete_fields(doc, del_fields)
+        if new_fields:
+            create_stat = pdf_form.create_fields(doc, new_fields)
+            remap = {}
+            for item in create_stat.get("names") or []:
+                was, now = item.get("was"), item.get("name")
+                if was and now and was != now:
+                    remap[was] = now
+            if remap and forms:
+                forms = {remap.get(k, k): v for k, v in forms.items()}
+        if forms:
+            form_stat = pdf_form.fill_form(doc, forms)
+
     size = build_pdf(doc, extra_streams, out_path, security=security)
     return {
         "ok": True,
         "size": size,
         "encrypted": bool(security),
+        "forms": form_stat,
+        "formCreate": create_stat,
+        "formDelete": delete_stat,
         "source_encrypted": bool(doc.encrypted),
         "algorithm": ("aes-256" if security is not None and security.r >= 5
                       else "aes-128" if security is not None else ""),

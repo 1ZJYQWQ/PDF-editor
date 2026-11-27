@@ -6,6 +6,10 @@ __pycache__/
 # （原始 PDF、标注、编辑数据都不在这里，见下方说明）
 exports/
 
+# 预览暂存（导出的中间产物）。测试原来漏传 --stage-dir，一直往这里写；
+# 现在测试走 _scratch/stage，这条留着防手滑。
+_stage/
+
 # 临时/探测脚本与它们的输出
 _*.py
 _*.out
@@ -14,6 +18,11 @@ _*/
 *.bak
 *.bak-*
 
+# 自动保存的三块落盘区（工作副本 / 草稿 / 覆盖前的原件备份）。
+# 上一行的 `_*/` 已经覆盖它，这里写出来是为了让看 .gitignore 的人知道
+# 这个目录会出现在项目根下 —— 它装的是用户的文档内容，绝不能进版本库。
+_autosave/
+
 # 字体下载包（90MB，只用于开发期转换，产物在 assets/fonts/）
 *.zip
 
@@ -21,6 +30,11 @@ _*/
 #   这条是刻意的 —— 测试**绝不能**往用户的 documents/ exports/
 #   edits/ annotations/ 里写东西（见 testscratch.py）。
 _scratch/
+
+# sidecar 结构升级前的旧文件（server 的 _guard_and_backup 写这里）。
+# 它不是用户数据，是"万一迁移写坏了能退回去"的安全网；
+# 每份数据一个版本只留一份，不进版本库。
+.legacy/
 
 # 字体转换用的 venv / pip 缓存都不在项目里（见 makefont.py），
 # 但 assets/fonts/*.ttf 是**要提交的资产**（锁定的中文字体）。

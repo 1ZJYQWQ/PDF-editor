@@ -46,7 +46,7 @@ function markPreview(text, term, ignoreCase) {
   return out;
 }
 
-function placePop(pop, anchor) {
+export function placePop(pop, anchor) {
   pop.hidden = false;
   const r = anchor.getBoundingClientRect();
   const w = pop.offsetWidth || 300;

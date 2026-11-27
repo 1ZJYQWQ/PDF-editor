@@ -1,5 +1,11 @@
 import { t } from '/static/i18n.js';
-import { state, els, api, toast, uid , errText} from '/static/core.js';
+
+import { getFormValues } from '/static/formlayer.js';
+
+import {
+  getCreatedFields, getRemovedFields, restoreRemovedFields,
+} from '/static/formcreate.js';
+import { state, els, api, toast, uid , errText, nextActionTick } from '/static/core.js';
 
 import {
   screenToNorm as gScreenToNorm,
@@ -13,6 +19,8 @@ import {
 } from '/static/geom.js';
 
 import { annotationsToPdfItems } from '/static/annot.js';
+
+import { requestFlush, requestDraft } from '/static/autosave.js';
 
 export const editState = {
   on: false,
@@ -210,6 +218,31 @@ export function screenToNorm(rec, clientX, clientY) {
 
 export function normToScreen(rec, nx, ny, nw, nh) {
   const r = rec.wrap.getBoundingClientRect();
+  const rot = ((state.rotation || 0) % 360 + 360) % 360;
+  if (rot === 90) {
+    return {
+      left: (1 - ny - nh) * r.width,
+      top: nx * r.height,
+      width: nh * r.width,
+      height: nw * r.height,
+    };
+  }
+  if (rot === 180) {
+    return {
+      left: (1 - nx - nw) * r.width,
+      top: (1 - ny - nh) * r.height,
+      width: nw * r.width,
+      height: nh * r.height,
+    };
+  }
+  if (rot === 270) {
+    return {
+      left: ny * r.width,
+      top: (1 - nx - nw) * r.height,
+      width: nh * r.width,
+      height: nw * r.height,
+    };
+  }
   return gNormToScreen(nx, ny, nw, nh, r.width, r.height);
 }
 
@@ -234,18 +267,25 @@ function ensureObjectIds() {
   if (fixed) scheduleSave();
 }
 
+let editLoaded = false;
+
 export async function loadEdits(docId) {
 
   editState.objects = [];
   editState.pages = { order: null, delete: [], rotate: {}, insert: [] };
   clearSelection();
   resetHistory();
+  editLoaded = false;
   if (!docId) { editState.dirty = false; return; }
   try {
     const data = await api(`/api/edits?doc=${encodeURIComponent(docId)}`);
     const p = data.pages || {};
     editState.objects = Array.isArray(data.objects) ? data.objects : [];
+
+    editLoaded = true;
     ensureObjectIds();
+
+    restoreRemovedFields(Array.isArray(data.formDelete) ? data.formDelete : []);
     editState.pages = {
       order: p.order || null,
       delete: Array.isArray(p.delete) ? p.delete : [],
@@ -260,14 +300,26 @@ export async function loadEdits(docId) {
 }
 
 export function scheduleSave() {
+
+  editLoaded = true;
   editState.dirty = true;
   updateSaveHint();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(doSave, 500);
+
+  requestDraft('edits', {
+    pages: editState.pages,
+    objects: editState.objects,
+    formDelete: getRemovedFields(),
+  });
+
+  requestFlush();
 }
 
 export async function doSave() {
-  if (!state.docId) return;
+  if (!state.docId) return false;
+
+  if (!editLoaded) return false;
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   try {
     await api('/api/edits', {
@@ -277,12 +329,15 @@ export async function doSave() {
         doc: { name: state.fileName },
         pages: editState.pages,
         objects: editState.objects,
+        formDelete: getRemovedFields(),
       },
     });
     editState.dirty = false;
     updateSaveHint();
+    return true;
   } catch (e) {
     toast(t('编辑数据保存失败：') + e.message, 2600);
+    return false;
   }
 }
 
@@ -304,6 +359,12 @@ const MAX_HISTORY = 60;
 const history = { past: [], future: [] };
 let lastSnap = null;
 let histTimer = null;
+
+let lastEditTick = 0;
+
+export function getLastEditTick() { return lastEditTick; }
+
+export function commitEditHistory() { commitHistory(); }
 
 function takeSnapshot() {
   const objects = editState.objects.map(o => {
@@ -335,6 +396,8 @@ function commitHistory() {
   if (history.past.length > MAX_HISTORY) history.past.shift();
   history.future.length = 0;
   lastSnap = cur;
+
+  lastEditTick = nextActionTick();
   syncHistoryButtons();
 }
 
@@ -627,16 +690,26 @@ function renderObjectEl(obj, rec, isTemp = false) {
       el.style.background = hexWithAlpha(obj.color || '#000000', 0.18);
     }
   } else if (obj.kind === 'text') {
+    const vp = rec.viewport;
+    const rot = ((state.rotation || 0) % 360 + 360) % 360;
 
-    const size = (obj.size || 12) * (rec.wrap.getBoundingClientRect().width /
-      (pageSize(obj.page).width || 595));
-    const fs = Math.max(6, size);
+    const fs = Math.max(6, (obj.size || 12) * (vp ? vp.scale : 1));
     el.style.fontSize = fs + 'px';
     el.style.color = obj.color || '#000000';
     el.style.lineHeight = '1.25';
     el.textContent = obj.text || '';
 
-    el.style.top = (s.top - textBaselineOffset(fs, 1.25)) + 'px';
+    const base = textBaselineOffset(fs, 1.25);
+    if (rot && vp) {
+
+      const pt = vp.convertToViewportPoint(obj.x, obj.y);
+      el.style.left = pt[0] + 'px';
+      el.style.top = (pt[1] - base) + 'px';
+      el.style.transformOrigin = `0 ${base}px`;
+      el.style.transform = `rotate(${rot}deg)`;
+    } else {
+      el.style.top = (s.top - base) + 'px';
+    }
 
     makeTextBoxAuto(el);
   } else if (obj.kind === 'replace') {
@@ -1028,6 +1101,12 @@ export function buildExportPayload() {
     name: state.fileName,
     pages: editState.pages,
     objects: payloadObjects(editState.objects),
+
+    forms: getFormValues(),
+
+    createFields: getCreatedFields(),
+
+    deleteFields: getRemovedFields(),
   };
 }
 
@@ -1170,6 +1249,22 @@ export async function exportPdf(opts = {}) {
 
     const encKind = r.headers.get('X-Export-Encrypted') || '';
     if (encKind) msg += t('，已加密（{v}）', { v: encKind });
+
+    const fFilled = r.headers.get('X-Form-Filled') || '';
+    const fSkip = r.headers.get('X-Form-Skipped') || '';
+    if (fSkip && fSkip !== '0') {
+      msg += t('，{n} 个表单项没能写入', { n: fSkip });
+    } else if (fFilled && fFilled !== '0') {
+      msg += t('，已填 {n} 个表单项', { n: fFilled });
+    }
+
+    const fCreated = r.headers.get('X-Form-Created') || '';
+    const fCSkip = r.headers.get('X-Form-Create-Skipped') || '';
+    if (fCSkip && fCSkip !== '0') {
+      msg += t('，{n} 个字段没能创建', { n: fCSkip });
+    } else if (fCreated && fCreated !== '0') {
+      msg += t('，新建 {n} 个表单字段', { n: fCreated });
+    }
     if (miss) {
       msg += t('　⚠ 有 {v} 个字没能写入（字体里没有）：{miss}', { v: [...miss].length, miss });
       toast(msg, 8000);

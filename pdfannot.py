@@ -64,7 +64,51 @@ def _pdf_text(s):
 def _r(v):
     return round(float(v), 2)
 
-def _annot_dict(sub, rects, color, note, stamp):
+def _clamp(v, lo, hi, default):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    if f != f or f in (float("inf"), float("-inf")):
+        return default
+    return max(lo, min(hi, f))
+
+def _appearance(doc, w, h, color, extra):
+    bw = _clamp(extra.get("width"), 0.3, 8.0, 1.5)
+    alpha = _clamp(extra.get("alpha"), 0.0, 0.8, 0.0)
+    dash = bool(extra.get("dash"))
+    r, g, b = _rgb(color)
+
+    off = bw / 2.0
+    iw = max(0.1, w - bw)
+    ih = max(0.1, h - bw)
+
+    ops = [b"q"]
+    if dash:
+        ops.append(b"[%.2f %.2f] 0 d" % (max(1.0, bw * 2.2), max(0.8, bw * 1.4)))
+    ops.append(b"%.3f %.3f %.3f RG" % (r, g, b))
+    if alpha > 0:
+        ops.append(b"%.3f %.3f %.3f rg" % (r, g, b))
+        ops.append(b"/GS0 gs")
+    ops.append(b"%.2f w" % bw)
+    ops.append(b"%.2f %.2f %.2f %.2f re" % (off, off, iw, ih))
+    ops.append(b"B" if alpha > 0 else b"S")
+    ops.append(b"Q")
+    data = b"\n".join(ops) + b"\n"
+
+    res = {"ExtGState": {"GS0": {"Type": Name("ExtGState"),
+                                 "ca": round(alpha, 3), "CA": 1.0}}}
+    sd = {
+        "Type": Name("XObject"),
+        "Subtype": Name("Form"),
+        "BBox": [0, 0, round(w, 2), round(h, 2)],
+        "Resources": res,
+        "Length": len(data),
+    }
+    return doc.new_obj((sd, data))
+
+def _annot_dict(doc, sub, rects, color, note, stamp, extra=None):
+    extra = extra or {}
     x0 = min(r[0] for r in rects)
     y0 = min(r[1] for r in rects)
     x1 = max(r[2] for r in rects)
@@ -77,8 +121,9 @@ def _annot_dict(sub, rects, color, note, stamp):
         "F": 4,
         "C": [round(c, 3) for c in _rgb(color)],
         "T": _pdf_text(AUTHOR),
-        "M": stamp,
     }
+    if stamp:
+        d["M"] = stamp
     if note:
         d["Contents"] = _pdf_text(note)
 
@@ -92,8 +137,16 @@ def _annot_dict(sub, rects, color, note, stamp):
             d["CA"] = 0.45
 
     elif sub == "Square":
-        d["IC"] = [round(c, 3) for c in _rgb(color)]
-        d["BS"] = {"W": 1, "S": Name("S")}
+        w = max(0.5, x1 - x0)
+        h = max(0.5, y1 - y0)
+        bw = _clamp(extra.get("width"), 0.3, 8.0, 1.5)
+        alpha = _clamp(extra.get("alpha"), 0.0, 0.8, 0.0)
+        d["C"] = [round(c, 3) for c in _rgb(color)]
+        d["BS"] = {"W": round(bw, 2),
+                   "S": Name("D" if extra.get("dash") else "S")}
+        if alpha > 0:
+            d["IC"] = [round(c, 3) for c in _rgb(color)]
+        d["AP"] = {"N": _appearance(doc, w, h, color, extra)}
 
     elif sub == "Text":
         size = 18.0
@@ -103,8 +156,20 @@ def _annot_dict(sub, rects, color, note, stamp):
 
     return d
 
+def _pdf_stamp(ms):
+    if not ms:
+        return None
+    try:
+        t = time.localtime(float(ms) / 1000.0)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+    off = -(time.altzone if t.tm_isdst else time.timezone)
+    sign = "+" if off >= 0 else "-"
+    off = abs(int(off))
+    return (time.strftime("D:%Y%m%d%H%M%S", t)
+            + "%s%02d'%02d'" % (sign, off // 3600, (off % 3600) // 60))
+
 def apply_annotations(doc, page_refs, items):
-    stamp = time.strftime("D:%Y%m%d%H%M%S+08'00'")
     per_page = {}
     skipped = 0
 
@@ -130,7 +195,8 @@ def apply_annotations(doc, page_refs, items):
             skipped += 1
             continue
 
-        d = _annot_dict(sub, rects, it.get("color"), it.get("note"), stamp)
+        d = _annot_dict(doc, sub, rects, it.get("color"), it.get("note"),
+                        _pdf_stamp(it.get("created")), it)
         per_page.setdefault(pno - 1, []).append(d)
 
     written = 0

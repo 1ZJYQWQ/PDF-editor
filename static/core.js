@@ -33,6 +33,8 @@ export function blankState() {
     contentPath: null,
     savedPath: null,
     stage: { id: null, path: null },
+
+    noSource: false,
   };
 }
 
@@ -65,6 +67,8 @@ export const state = {
 
   stage: { id: null, path: null },
 
+  noSource: false,
+
   exportPassword: null,
 };
 
@@ -78,6 +82,17 @@ export function $(id) { return document.getElementById(id); }
 
 export function uid() {
   return 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+let _actionTick = 0;
+
+export function nextActionTick() {
+  _actionTick += 1;
+  return _actionTick;
+}
+
+export function resetActionTick() {
+  _actionTick = 0;
 }
 
 export function escapeHtml(s) {

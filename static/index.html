@@ -73,6 +73,22 @@
     </button>
   </div>
   <div class="tb-sep" id="toolGroupSep" hidden></div>
+  <div class="tb-group tb-split" id="fieldGroup" hidden>
+    <button class="btn split-main" id="btnFormField"
+      title="放置可填写框：在页面上拖一个框，导出后任何阅读器都能填"
+      data-i18n-title="放置可填写框：在页面上拖一个框，导出后任何阅读器都能填">
+      <svg viewBox="0 0 24 24">
+        <rect x="3.5" y="6" width="17" height="12" rx="2"/>
+        <path d="M8.5 6v12"/>
+        <path d="M12 11h5"/>
+      </svg>
+    </button>
+    <button class="btn split-caret" id="btnFieldCfg"
+      title="字段参数" data-i18n-title="字段参数">
+      <svg viewBox="0 0 24 24"><polyline points="8 10 12 14 16 10"/></svg>
+    </button>
+  </div>
+  <div class="tb-sep" id="fieldSep" hidden></div>
   <div class="tb-group" id="editGroup" hidden>
     <button class="btn" id="btnEditMode" title="进入编辑模式 (E)" data-i18n-title="进入编辑模式 (E)">
       <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="13" y2="9"/><line x1="7" y1="13" x2="17" y2="13"/><line x1="7" y1="17" x2="10" y2="17"/></svg>
@@ -87,11 +103,20 @@
     <button class="btn" id="btnViewDouble" title="双栏对照 (2)" data-i18n-title="双栏对照 (2)">
       <svg viewBox="0 0 24 24"><rect x="2" y="4" width="9" height="16" rx="2"/><rect x="13" y="4" width="9" height="16" rx="2"/></svg>
     </button>
-    <button class="btn" id="btnScrollPlay" title="自动滚动 (空格暂停)" data-i18n-title="自动滚动 (空格暂停)">
-      <svg viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor" stroke="none"/></svg>
+  </div>
+  <div class="tb-sep" id="boxSep" hidden></div>
+  <div class="tb-group tb-split" id="boxGroup" hidden>
+    <button class="btn split-main" id="btnBoxAnnot"
+      title="区域框注：点一次框选，再点一次调参数"
+      data-i18n-title="区域框注：点一次框选，再点一次调参数">
+      <svg viewBox="0 0 24 24">
+        <rect x="3.5" y="5" width="17" height="14" rx="2" stroke-dasharray="3.2 2.2"/>
+        <path d="M6.6 9h4.2"/>
+      </svg>
     </button>
-    <button class="btn" id="btnBookmark" title="本页加书签 (B)" data-i18n-title="本页加书签 (B)">
-      <svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>
+    <button class="btn split-caret" id="btnBoxCfg"
+      title="框注参数" data-i18n-title="框注参数">
+      <svg viewBox="0 0 24 24"><polyline points="8 10 12 14 16 10"/></svg>
     </button>
   </div>
   <div class="tb-spacer"></div>
@@ -113,46 +138,21 @@
   </div>
   <div class="tb-sep" id="searchSep" hidden></div>
   <div class="tb-group" id="fileGroup" hidden>
-    <button class="btn" id="btnExportTop"
+    <button class="btn primary" id="btnExportTop"
       title="导出 PDF (Ctrl+S)" data-i18n-title="导出 PDF (Ctrl+S)">
       <svg viewBox="0 0 24 24">
         <path d="M12 3v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M4 20h16"/>
       </svg>
       <span class="lbl" data-i18n="导出">导出</span>
     </button>
-    <button class="btn" id="btnPrint" title="打印" data-i18n-title="打印">
-      <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 17h12v4H6z"/></svg>
-    </button>
-    <button class="btn" id="btnEncExportTop"
-      title="加密导出…" data-i18n-title="加密导出…">
-      <svg viewBox="0 0 24 24">
-        <rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/>
-        <path d="M8 10.5V7.2a4 4 0 0 1 8 0v3.3"/>
-      </svg>
-    </button>
-    <button class="btn" id="btnStamp"
-      title="水印 / 页码…" data-i18n-title="水印 / 页码…">
-      <svg viewBox="0 0 24 24">
-        <rect x="3.5" y="4.5" width="17" height="15" rx="2"/>
-        <path d="M6.5 15.8l2.4-3"/><path d="M10 16.4l3.2-4"/><path d="M13.6 16.8l3-3.6"/>
-      </svg>
-    </button>
-    <button class="btn" id="btnCrop"
-      title="裁剪页面…" data-i18n-title="裁剪页面…">
-      <svg viewBox="0 0 24 24">
-        <path d="M7 2.5v14.5h14.5"/><path d="M2.5 7h14.5v14.5"/>
-      </svg>
-    </button>
-    <button class="btn" id="btnImage"
-      title="导出图片…" data-i18n-title="导出图片…">
-      <svg viewBox="0 0 24 24">
-        <rect x="3.5" y="3.5" width="17" height="12" rx="1.8"/>
-        <circle cx="8.3" cy="7.6" r="1.4"/>
-        <path d="M4.6 13.8l3.9-3.3 3.4 2.9 2.9-2.4 3.2 2.8"/>
-        <path d="M12 17.4v4M9.9 19.4l2.1 2.1 2.1-2.1"/>
-      </svg>
-    </button>
   </div>
+  <button class="btn" id="btnMore" title="更多" data-i18n-title="更多" hidden>
+    <svg viewBox="0 0 24 24">
+      <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/>
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>
+      <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>
+    </svg>
+  </button>
   <button class="btn" id="btnHelp" title="快捷键（按 ? 打开）" data-i18n-title="快捷键（按 ? 打开）">
     <svg viewBox="0 0 24 24">
       <circle cx="12" cy="12" r="9"/>
@@ -166,7 +166,48 @@
   </button>
   </div>
 </div>
-<div class="tabstrip" id="tabStrip" hidden></div>
+<div class="more-pop" id="morePop" hidden>
+  <div class="more-title" data-i18n="页面加工">页面加工</div>
+  <button class="more-item" id="btnStamp">
+    <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M6.5 15.8l2.4-3"/><path d="M10 16.4l3.2-4"/><path d="M13.6 16.8l3-3.6"/></svg>
+    <span data-i18n="水印 / 页码">水印 / 页码</span>
+  </button>
+  <button class="more-item" id="btnCrop">
+    <svg viewBox="0 0 24 24"><path d="M7 2.5v14.5h14.5"/><path d="M2.5 7h14.5v14.5"/></svg>
+    <span data-i18n="裁剪页面">裁剪页面</span>
+  </button>
+  <button class="more-item" id="btnImage">
+    <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="12" rx="1.8"/><circle cx="8.3" cy="7.6" r="1.4"/><path d="M4.6 13.8l3.9-3.3 3.4 2.9 2.9-2.4 3.2 2.8"/><path d="M12 17.4v4M9.9 19.4l2.1 2.1 2.1-2.1"/></svg>
+    <span data-i18n="导出图片">导出图片</span>
+  </button>
+  <div class="more-title" data-i18n="输出">输出</div>
+  <button class="more-item" id="btnSign">
+    <svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M5 16c4-1 6-3 8-6"/><path d="M14.5 4.5l3 3-6 6-3.5.5.5-3.5z"/></svg>
+    <span data-i18n="数字签名">数字签名</span>
+  </button>
+  <button class="more-item" id="btnEncExportTop">
+    <svg viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/><path d="M8 10.5V7.2a4 4 0 0 1 8 0v3.3"/></svg>
+    <span data-i18n="加密导出">加密导出</span>
+  </button>
+  <button class="more-item" id="btnPrint">
+    <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 17h12v4H6z"/></svg>
+    <span data-i18n="打印">打印</span>
+  </button>
+  <div class="more-title" data-i18n="阅读">阅读</div>
+  <button class="more-item" id="btnScrollPlay">
+    <svg viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor" stroke="none"/></svg>
+    <span data-i18n="自动滚动">自动滚动</span>
+  </button>
+  <button class="more-item" id="btnBookmark">
+    <svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>
+    <span data-i18n="本页加书签">本页加书签</span>
+  </button>
+</div>
+<div class="tabrow">
+  <div class="tabstrip" id="tabStrip" hidden></div>
+  <button class="save-chip" id="saveChip" hidden
+    data-i18n="自动保存">自动保存</button>
+</div>
 <div class="main">
   <aside class="sidebar" id="sidebar">
     <div class="side-tabs">
@@ -574,6 +615,99 @@
         <button class="tip-btn primary" id="imgOk" data-i18n="导出">导出</button>
       </div>
     </div>
+    <div class="text-input-pop save-pop" id="savePop" hidden>
+      <div class="tip-title" data-i18n="自动保存位置">自动保存位置</div>
+      <label class="sp-opt">
+        <input type="radio" name="saveMode" value="data">
+        <span>
+          <b data-i18n="只存数据">只存数据</b>
+          <em data-i18n="改动存成 json，源文件与副本都不动。要拿 PDF 用「导出」。">改动存成 json，源文件与副本都不动。要拿 PDF 用「导出」。</em>
+        </span>
+      </label>
+      <label class="sp-opt">
+        <input type="radio" name="saveMode" value="copy">
+        <span>
+          <b data-i18n="写工作副本（推荐）">写工作副本（推荐）</b>
+          <em data-i18n="每轮改动刷进一份独立 PDF，源文件一个字节都不动。">每轮改动刷进一份独立 PDF，源文件一个字节都不动。</em>
+        </span>
+      </label>
+      <label class="sp-opt" id="saveInplaceRow">
+        <input type="radio" name="saveMode" value="inplace">
+        <span>
+          <b data-i18n="写回源文件">写回源文件</b>
+          <em id="saveInplaceNote" data-i18n="先备份原件，再覆盖它。写完这一轮编辑就焊进 PDF 了。">先备份原件，再覆盖它。写完这一轮编辑就焊进 PDF 了。</em>
+        </span>
+      </label>
+      <div class="sp-path" id="savePath"></div>
+      <div class="tip-foot">
+        <span class="tip-hint" data-i18n="改动会自动落盘，不需要点保存。">改动会自动落盘，不需要点保存。</span>
+        <span class="ep-gap"></span>
+        <button class="tip-btn primary" id="saveNow" data-i18n="立即保存">立即保存</button>
+      </div>
+    </div>
+    <div class="text-input-pop" id="boxPop" hidden>
+      <a class="pop-help" href="https://github.com/1ZJYQWQ/PDF-editor/wiki/Marking"
+        target="_blank" rel="noopener" title="在线文档"
+        data-i18n-title="在线文档">?</a>
+      <div class="tip-title with-help" data-i18n="区域框注">区域框注</div>
+      <div class="rp-label"><span data-i18n="颜色">颜色</span>
+        <div class="bx-dots" id="boxColors"></div>
+      </div>
+      <div class="rp-row">
+        <label class="rp-label"><span data-i18n="边框">边框</span>
+          <select class="rp-input" id="boxWidth">
+            <option value="1" data-i18n="细线">细线</option>
+            <option value="1.5" selected data-i18n="标准">标准</option>
+            <option value="2.5" data-i18n="粗线">粗线</option>
+          </select>
+        </label>
+        <label class="rp-label"><span data-i18n="填充">填充</span>
+          <select class="rp-input" id="boxAlpha">
+            <option value="0" selected data-i18n="无填充">无填充</option>
+            <option value="0.06" data-i18n="淡填充">淡填充</option>
+            <option value="0.14" data-i18n="明显填充">明显填充</option>
+          </select>
+        </label>
+      </div>
+      <label class="rp-check"><input type="checkbox" id="boxDash">
+        <span data-i18n="虚线边框">虚线边框</span></label>
+      <div class="tip-foot">
+        <span class="tip-hint" id="boxHint"></span>
+        <span class="ep-gap"></span>
+        <button class="tip-btn" id="boxCancel" data-i18n="关闭">关闭</button>
+        <button class="tip-btn primary" id="boxStart" data-i18n="开始框选">开始框选</button>
+      </div>
+    </div>
+    <div class="text-input-pop" id="fieldPop" hidden>
+      <a class="pop-help" href="https://github.com/1ZJYQWQ/PDF-editor/wiki/Forms"
+        target="_blank" rel="noopener" title="在线文档"
+        data-i18n-title="在线文档">?</a>
+      <div class="tip-title with-help" data-i18n="可填写框">可填写框</div>
+      <label class="rp-label"><span data-i18n="类型">类型</span>
+        <select class="rp-input" id="fieldType">
+          <option value="text" selected data-i18n="文本框">文本框</option>
+          <option value="check" data-i18n="复选框">复选框</option>
+        </select>
+      </label>
+      <label class="rp-label"><span data-i18n="说明文字">说明文字</span>
+        <input class="rp-input" id="fieldLabel" type="text"
+          placeholder="跟着框一起显示" data-i18n-ph="跟着框一起显示">
+      </label>
+      <label class="rp-check"><input type="checkbox" id="fieldMulti">
+        <span data-i18n="多行文本">多行文本</span></label>
+      <div class="tip-foot">
+        <span class="tip-hint" id="fieldHint"></span>
+        <span class="ep-gap"></span>
+        <button class="tip-btn" id="fieldUndo" data-i18n="撤回">撤回</button>
+        <button class="tip-btn primary" id="fieldCancel" data-i18n="完成">完成</button>
+      </div>
+    </div>
+    <div class="field-bar" id="fieldBar" hidden>
+      <span class="fb-name" data-i18n="字段">字段</span>
+      <input class="fb-input" id="fbLabel" type="text"
+        placeholder="说明文字" data-i18n-ph="说明文字">
+      <button class="fb-btn" id="fbDelete" data-i18n="删除">删除</button>
+    </div>
     <div class="obj-bar" id="objBar" hidden>
       <span class="ob-name" id="objBarName" data-i18n="对象">对象</span>
       <div class="ob-align" id="objBarAlign" hidden>
@@ -681,6 +815,44 @@
         </div>
       </div>
     </div>
+    <div class="confirm-mask" id="signMask" hidden>
+      <div class="pw-box sign-box">
+        <div class="pw-head">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 20h18"/><path d="M5 16c4-1 6-3 8-6"/>
+            <path d="M14.5 4.5l3 3-6 6-3.5.5.5-3.5z"/>
+          </svg>
+          <span data-i18n="数字签名">数字签名</span>
+        </div>
+        <div class="pw-body">
+          <p class="pw-note" data-i18n="签完就是定稿：签名覆盖这时文件里的全部字节，之后任何改动都会让它失效。产物另存为新文件，原文件不动。">
+            签完就是定稿：签名覆盖这时文件里的全部字节，之后任何改动都会让它失效。产物另存为新文件，原文件不动。
+          </p>
+          <label class="pw-label enc-gap" data-i18n="私钥（PEM）">私钥（PEM）</label>
+          <input class="pw-input sign-file" id="signKey" type="file"
+                 accept=".pem,.key,.txt" data-i18n-ph="选择私钥文件" placeholder="选择私钥文件">
+          <label class="pw-label enc-gap" data-i18n="证书（PEM / DER）">证书（PEM / DER）</label>
+          <input class="pw-input sign-file" id="signCert" type="file"
+                 accept=".pem,.crt,.cer,.der" data-i18n-ph="选择证书文件" placeholder="选择证书文件">
+          <label class="pw-label enc-gap" data-i18n="签名理由（可选）">签名理由（可选）</label>
+          <input class="pw-input" id="signReason" maxlength="200"
+                 data-i18n-ph="例如：确认无误" placeholder="例如：确认无误">
+          <label class="enc-check sign-visible">
+            <input type="checkbox" id="signVisible">
+            <span data-i18n="在页面上显示签名框">在页面上显示签名框</span>
+          </label>
+          <label class="enc-check sign-visible">
+            <input type="checkbox" id="signTsa" checked>
+            <span data-i18n="加时间戳（RFC 3161，需要联网）">加时间戳（RFC 3161，需要联网）</span>
+          </label>
+          <div class="pw-err" id="signErr" hidden></div>
+        </div>
+        <div class="pw-actions">
+          <button class="btn" id="signCancel" data-i18n="取消">取消</button>
+          <button class="btn primary" id="signGo" data-i18n="签名并保存">签名并保存</button>
+        </div>
+      </div>
+    </div>
     <div class="confirm-mask" id="redactConfirm" hidden>      <div class="confirm-box">
         <div class="cb-head danger">
           <svg viewBox="0 0 24 24">
@@ -722,12 +894,15 @@
       <button class="sm-btn" data-act="copy" title="复制文本" data-i18n-title="复制文本">
         <span class="sm-swatch sm-copy"></span><span data-i18n="复制">复制</span>
       </button>
+      <span class="sm-sep"></span>
+      <span class="sm-colors" id="smColors"></span>
     </div>
     <div class="annot-pop" id="annotPop" hidden>
       <div class="ap-head">
         <span class="ap-tag" id="apTag" data-i18n="高亮">高亮</span>
         <span class="ap-text" id="apText"></span>
       </div>
+      <div class="ap-colors" id="apColors"></div>
       <textarea class="ap-note" id="apNote" placeholder="写下你的批注…" data-i18n-ph="写下你的批注…" rows="3"></textarea>
       <div class="ap-foot">
         <button class="ap-btn danger" id="apDelete" data-i18n="删除">删除</button>

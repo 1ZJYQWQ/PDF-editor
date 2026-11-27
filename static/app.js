@@ -10,10 +10,12 @@ import {
   selectionToAnchors, addAnnotation, updateAnnotation, removeAnnotation,
   repaintAnnotations, paintPageAnnotations, renderAnnotList, focusAnnotation,
   updateProgressMarkers, bindNavHelpers, loadPagePdfAnnots,
+  annotationsToPdfItems,
 } from '/static/annot.js';
 
 import {
   editState, bindEditHelpers, bindEditUI, loadEdits, doSave as saveEdits,
+  scheduleSave as scheduleEditSave,
   repaintEdits, paintPageEdits, setEditMode, setTool, currentColor,
   makeRectObject, makeLineObject, hitTest, removeObject, addObject,
   updateObject, pageSize, screenToNorm, refreshPagePanel, insertBlank,
@@ -22,7 +24,8 @@ import {
   setStageUndoHandler, setStagePresent, redactCount, dropTableRow,
   insertTableRow, insertImageFile, currentPdfBytes, replaceCount,
   isSelected, setSelection, toggleSelection, clearSelection, selectedObjects,
-  objectBox, alignDeltas, distributeDeltas, applyDeltas,
+  objectBox, alignDeltas, distributeDeltas, applyDeltas, getLastEditTick,
+  commitEditHistory,
 } from '/static/edit.js';
 import { beginInlineEdit, closeInlineEdit, isInlineEditing }
   from '/static/textedit.js';
@@ -31,11 +34,35 @@ import { dragDeltaToPdf, movedPosition, resizedRect, wrapText, paginateText } fr
 
 import { initBatchUI } from '/static/batch.js';
 
+import { paintFormLayer, resetFormState, setCreatedProvider,
+         getSeenNames } from '/static/formlayer.js';
+
+import { initFormCreate, onFieldMouseDown, isFieldPlacing,
+         stopFieldPlacing, resetCreated, createdForPage, closeFieldCfg,
+         selectField, clearFieldSelection, getSelectedField,
+         deleteSelectedField, undoFormAction, getLastFormTick,
+         restoreRemovedFields, onFieldSelectMouseDown
+       } from '/static/formcreate.js';
+
+import { initBoxAnnot, onViewerMouseDown, isBoxAnnotActive,
+         deactivateBoxAnnot, closeBoxCfg } from '/static/boxannot.js';
+
 import * as tabs from '/static/tabs.js';
 
 import { bindWelcomeUpdate } from '/static/update.js';
 
 import { isTypingTarget, topModal, topPopup, dblclickMode } from '/static/input.js';
+
+import { placePop } from '/static/batch.js';
+
+import { initSignUI } from '/static/sign.js';
+
+import { renderSwatches } from '/static/swatches.js';
+
+import {
+  setPayloadProvider, setWeldHandler, bindAutosaveUI, resetAutosaveUI,
+  cancelFlush, refreshChip,
+} from '/static/autosave.js';
 
 const MAX_CANVAS_PIXELS = 16 * 1024 * 1024;
 const BUFFER_PAGES = 1;
@@ -325,7 +352,7 @@ function bindShortcutsUI() {
   }
 }
 
-async function loadPdfFromPath(path, name, docId) {
+async function loadPdfFromPath(path, name, docId, noSource) {
 
   const dup = tabs.findByPath(path);
   if (dup) { hideLoading(); tabs.activate(dup.id); return; }
@@ -345,12 +372,12 @@ async function loadPdfFromPath(path, name, docId) {
       disableAutoFetch: false,
       disableStream: false,
     });
-    await openDocument(task, name, docId || null, path);
+    await openDocument(task, name, docId || null, path, noSource);
   } catch (err) {
     hideLoading();
     console.error(err);
     if (String(err).includes('password') || err?.name === 'PasswordException') {
-      return handlePassword(path, name, docId);
+      return handlePassword(path, name, docId, noSource);
     }
     toast(t('打开失败：') + (err?.message || err));
   }
@@ -392,7 +419,7 @@ function askPassword(errMsg) {
   });
 }
 
-async function handlePassword(path, name, docId) {
+async function handlePassword(path, name, docId, noSource) {
   let msg = '';
   for (let i = 0; i < 5; i++) {
     const pwd = await askPassword(msg);
@@ -411,7 +438,7 @@ async function handlePassword(path, name, docId) {
         url: '/api/file?path=' + encodeURIComponent(path),
         password: pwd,
       });
-      await openDocument(task, name, docId || null, path);
+      await openDocument(task, name, docId || null, path, noSource);
       return;
     } catch (err) {
       console.error(err);
@@ -475,7 +502,8 @@ async function loadPdfFromFile(file) {
               data: i === 0 ? buf : backup.slice(0),
               password: pwd,
             });
-        await openDocument(task, title, id, path);
+
+        await openDocument(task, title, id, path, true);
         return;
       } catch (err) {
         const needPw = String(err).includes('password')
@@ -560,15 +588,16 @@ async function createNewPdf() {
     if (!sid || !spath) throw new Error(t('服务端没有返回新文件位置'));
     closeNewPop();
 
-    await loadPdfFromPath(spath, t('未命名'), null);
+    await loadPdfFromPath(spath, t('未命名'), sid || null, true);
 
     state.stage = { id: sid, path: spath };
     state.contentPath = spath;
     state.savedPath = spath;
     updateStageBar();
     setEditMode(true);
-    toast(t('已新建空白文档：用左侧工具加文字 / 图形，最后点「保存为 PDF」'),
-      6000);
+
+    toast(t('已新建空白文档：用左侧工具加文字 / 图形。改动会自动存成工作副本，要成品点「导出」。'),
+      6500);
   } catch (e) {
     toast(e.message || t('新建失败'), 5000);
   } finally {
@@ -584,24 +613,25 @@ async function localDocId(file) {
     .join('').slice(0, 16);
 }
 
-async function openDocument(task, name, docId, path) {
+async function openDocument(task, name, docId, path, noSource) {
   const pdf = await task.promise;
 
   const clean = String(name || '').replace(/\.pdf$/i, '') || t('未命名文档');
   const tab = tabs.begin({ name: clean, path, docId });
   try {
-    await fillTab(pdf, clean, docId, path);
+    await fillTab(pdf, clean, docId, path, noSource);
   } catch (err) {
     tabs.close(tab.id);
     throw err;
   }
 }
 
-async function fillTab(pdf, name, docId, path) {
+async function fillTab(pdf, name, docId, path, noSource) {
   state.pdf = pdf;
   state.fileName = name || t('未命名文档');
   state.docId = docId;
   state.filePath = path || null;
+  state.noSource = !!noSource;
 
   state.contentPath = path || null;
   state.savedPath = path || null;
@@ -632,14 +662,13 @@ async function fillTab(pdf, name, docId, path) {
   state.scale = await computeScale(state.scaleMode);
   els.zoomSelect.value = state.scaleMode;
 
-  ['navGroup', 'navSep', 'zoomGroup', 'zoomSep', 'toolGroup', 'toolGroupSep',
-   'editGroup', 'editSep',
-   'viewGroup', 'searchSep', 'fileGroup']
-    .forEach(id => { els[id] && (els[id].hidden = false); });
-  if (els.progressBar) els.progressBar.hidden = false;
+  setDocChrome(true);
 
   if (editState.on) setEditMode(false);
   loadBookmarks();
+
+  resetFormState(state.docId || state.filePath || '');
+  resetCreated();
   await buildPages();
   syncBlankPages();
   setupObserver();
@@ -650,6 +679,9 @@ async function fillTab(pdf, name, docId, path) {
   await loadAnnotations(state.docId);
 
   await loadEdits(state.docId);
+  resetAutosaveUI();
+
+  await checkDraftRecovery();
   if (state.filePath) {
     try {
       const info = await api('/api/pdfinfo?path=' +
@@ -678,6 +710,70 @@ async function fillTab(pdf, name, docId, path) {
   }
   updateBookmarkBtn();
   updateProgress();
+}
+
+async function checkDraftRecovery() {
+  const did = state.docId;
+  if (!did) return;
+  let d = null;
+  try {
+    d = await api('/api/draft?doc=' + encodeURIComponent(did));
+  } catch (e) { return; }
+  if (!d || !d.exists) return;
+
+  const annNew = !!(d.annot && (d.annot.savedAt || 0) > (d.annotSaved || 0) + 1);
+  const editNew = !!(d.edits && (d.edits.savedAt || 0) > (d.editsSaved || 0) + 1);
+
+  if (!annNew && !editNew) {
+
+    try {
+      await api('/api/draft/clear', { method: 'POST', body: { docId: did } });
+    } catch (e) {  }
+    return;
+  }
+
+  const data = (k) => (d[k] && d[k].data) || {};
+  const nA = annNew && Array.isArray(data('annot').items) ? data('annot').items.length : 0;
+  const nE = editNew && Array.isArray(data('edits').objects) ? data('edits').objects.length : 0;
+  const when = new Date((d.updated || 0) * 1000).toLocaleString();
+
+  const ok = confirm(t(
+    '发现 {when} 未保存的改动（{a} 条标注、{b} 个编辑对象）。\n\n这通常意味着上次程序被强行关闭了。\n恢复：用这份草稿覆盖当前内容。\n放弃：保持磁盘上已保存的版本。',
+    { when, a: nA, b: nE }));
+
+  if (!ok) {
+    try {
+      await api('/api/draft/clear', { method: 'POST', body: { docId: did } });
+    } catch (e) {  }
+    toast(t('已放弃这次未保存的改动'), 2400);
+    return;
+  }
+
+  if (annNew) {
+    annState.items = (data('annot').items || []).slice();
+    annState.ext = [];
+    renderAnnotList();
+    repaintAnnotations();
+    scheduleSave();
+  }
+  if (editNew) {
+    const p = data('edits').pages || {};
+
+    restoreRemovedFields(data('edits').formDelete || []);
+    editState.objects = (data('edits').objects || []).slice();
+    editState.pages = {
+      order: p.order || null,
+      delete: Array.isArray(p.delete) ? p.delete : [],
+      rotate: p.rotate || {},
+      insert: Array.isArray(p.insert) ? p.insert : [],
+    };
+    repaintEdits();
+    saveEdits();
+  }
+  try {
+    await api('/api/draft/clear', { method: 'POST', body: { docId: did } });
+  } catch (e) {  }
+  toast(t('已恢复未保存的改动'), 2800);
 }
 
 function goHome() {
@@ -716,6 +812,8 @@ function beforeCloseTab(tab, wasActive) {
 
     doSave();
     saveEdits();
+
+    cancelFlush();
     stopAutoScroll();
   }
   const st = wasActive ? state : ((tab.snap && tab.snap.state) || {});
@@ -732,15 +830,29 @@ function beforeCloseTab(tab, wasActive) {
   if (st.pdf) { try { st.pdf.destroy(); } catch (e) {  } }
 }
 
+const DOC_CHROME_IDS = [
+  'navGroup', 'navSep', 'zoomGroup', 'zoomSep', 'toolGroup', 'toolGroupSep',
+  'editGroup', 'editSep',
+  'boxSep', 'boxGroup', 'fieldSep', 'fieldGroup',
+  'viewGroup', 'searchSep', 'fileGroup', 'btnMore',
+];
+
+function setDocChrome(has) {
+  DOC_CHROME_IDS.forEach(id => { if (els[id]) els[id].hidden = !has; });
+  if (els.progressBar) els.progressBar.hidden = !has;
+
+  if (!has && els.morePop) els.morePop.hidden = true;
+}
+
 function refreshChrome() {
   const has = !!state.pdf;
+
+  cancelFlush();
+
+  refreshChip();
   const total = state.pageCount + ((editState.pages && editState.pages.insert) || []).length;
 
-  ['navGroup', 'navSep', 'zoomGroup', 'zoomSep', 'toolGroup', 'toolGroupSep',
-   'editGroup', 'editSep',
-   'viewGroup', 'searchSep', 'fileGroup']
-    .forEach(id => { if (els[id]) els[id].hidden = !has; });
-  if (els.progressBar) els.progressBar.hidden = !has;
+  setDocChrome(has);
 
   if (els.pageInput) {
     els.pageInput.max = total || state.pageCount;
@@ -945,6 +1057,8 @@ async function renderPage(rec) {
 
     rec.viewport = viewport;
 
+    rec.pdfPage = page;
+
     const task = page.render({
       canvasContext: ctx,
       viewport,
@@ -961,6 +1075,8 @@ async function renderPage(rec) {
     buildTextLayer(rec, textContent, viewport);
 
     loadPagePdfAnnots(rec);
+
+    paintFormLayer(rec, page, state.docId || state.filePath || '');
 
     rec.wrap.classList.remove('pending');
     rec.wrap.removeAttribute('data-ph');
@@ -1731,6 +1847,8 @@ function gotoHit(index) {
 let pendingSel = null;
 let popAnnotId = null;
 let currentAnnotColorHex = '#fbbf24';
+
+let pickedAnnotColor = null;
 let menuBusy = false;
 
 let selMenuTimer = null;
@@ -2062,6 +2180,8 @@ function onEditMouseDown(e) {
   if (tool === 'select') {
     const obj = hitTest(rec, e.clientX, e.clientY);
 
+    if (obj) clearFieldSelection();
+
     if (obj && e.shiftKey) {
       toggleSelection(obj.id);
       repaintEdits();
@@ -2071,6 +2191,7 @@ function onEditMouseDown(e) {
 
     if (!obj) {
       clearSelection();
+      clearFieldSelection();
       repaintEdits();
       hideObjBar();
       marquee = {
@@ -2673,7 +2794,10 @@ function updateStageBar(saved = false) {
   bar.hidden = !has && !saved;
   bar.classList.toggle('is-saved', !!saved);
   if (els.stageText) {
-    els.stageText.textContent = saved ? t('已保存') : t('预览中 · 改动尚未保存');
+
+    els.stageText.textContent = saved ? t('已保存')
+      : state.noSource ? t('新文档 · 改动自动保存，要成品点「导出」')
+        : t('预览中 · 改动尚未保存');
   }
   if (els.stageSave) els.stageSave.hidden = !!saved;
   if (els.stageDrop) els.stageDrop.hidden = !!saved;
@@ -2995,6 +3119,10 @@ function openAnnotPop(id) {
   els.apText.textContent = an.text || t('（区域标注）');
   els.apNote.value = an.note || '';
 
+  renderSwatches(els.apColors, an.color, (hex) => {
+    updateAnnotation(popAnnotId, { color: hex });
+  }, { custom: true, customTitle: t('更多颜色') });
+
   const rec = state.pages[an.page - 1];
   const el = rec && rec.wrap.querySelector(`.an[data-id="${id}"]`);
   const vr = els.viewer.getBoundingClientRect();
@@ -3297,6 +3425,28 @@ async function handleLocalFile(file) {
   await loadPdfFromFile(file);
 }
 
+function bindMoreMenu() {
+  const btn = els.btnMore;
+  const pop = els.morePop;
+  if (!btn || !pop) return;
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!pop.hidden) { pop.hidden = true; return; }
+    placePop(pop, btn);
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    if (pop.hidden) return;
+    if (pop.contains(e.target) || btn.contains(e.target)) return;
+    pop.hidden = true;
+  });
+
+  pop.addEventListener('click', (e) => {
+    if (e.target.closest('.more-item')) pop.hidden = true;
+  });
+}
+
 function bindToolbar() {
 
   els.stageSave && els.stageSave.addEventListener('click', saveStagePreview);
@@ -3342,12 +3492,17 @@ function bindToolbar() {
         return;
       }
 
-      const color = act === 'highlight' ? currentAnnotColorHex : btn.dataset.color;
+      const color = pickedAnnotColor || btn.dataset.color;
       const sel = pendingSel;
       finishMenuAction();
       applyAnnotation(sel, act, color);
     });
   });
+
+  renderSwatches(els.smColors, pickedAnnotColor, (hex) => {
+    pickedAnnotColor = hex;
+    currentAnnotColorHex = hex;
+  }, { custom: true, customTitle: t('更多颜色') });
 
   els.selMenu.addEventListener('mousedown', () => {
     menuBusy = true;
@@ -3391,7 +3546,7 @@ function bindToolbar() {
     });
   });
 
-  els.pages.addEventListener('click', (e) => {
+  els.viewer.addEventListener('click', (e) => {
     const an = e.target.closest('.an');
     if (an) {
       e.stopPropagation();
@@ -3442,8 +3597,12 @@ function bindToolbar() {
         if (an) {
           const v = els.apNote.value.trim();
           if (v !== (an.note || '')) {
-            if (v || an.text) updateAnnotation(popAnnotId, { note: v });
-            else removeAnnotation(popAnnotId);
+
+            if (v || an.text || an.type === 'box') {
+              updateAnnotation(popAnnotId, { note: v });
+            } else {
+              removeAnnotation(popAnnotId);
+            }
           }
         }
       }
@@ -3490,7 +3649,17 @@ function bindToolbar() {
 
   bindEditUI();
 
-  els.viewer.addEventListener('mousedown', onEditMouseDown);
+  els.viewer.addEventListener('mousedown', (e) => {
+    if (onViewerMouseDown(e)) return;
+    if (onFieldMouseDown(e)) return;
+    if (onFieldSelectMouseDown(e)) return;
+    onEditMouseDown(e);
+
+    if (!(e.target.closest
+          && (e.target.closest('.form-layer .ff') || e.target.closest('#fieldBar')))) {
+      clearFieldSelection();
+    }
+  });
 
   els.viewer.addEventListener('dblclick', onEditDoubleClick);
 
@@ -3880,8 +4049,8 @@ function bindToolbar() {
   document.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey) || String(e.key).toLowerCase() !== 's') return;
     e.preventDefault();
-    const tag = (e.target.tagName || '').toLowerCase();
-    const typing = tag === 'input' || tag === 'textarea' || e.target.isContentEditable;
+
+    const typing = isTypingTarget(e.target);
     if (typing) {
 
       toast(t('请先完成当前输入（确定 / 取消）再导出'), 2600);
@@ -3892,10 +4061,20 @@ function bindToolbar() {
   });
 
   document.addEventListener('keydown', (e) => {
-    const tag = (e.target.tagName || '').toLowerCase();
-    const typing = tag === 'input' || tag === 'textarea' || e.target.isContentEditable;
+
+    const typing = isTypingTarget(e.target);
 
     if ((e.ctrlKey || e.metaKey) && !typing) {
+
+      if (!e.shiftKey && String(e.key).toLowerCase() === 'z') {
+
+        commitEditHistory();
+        if (getLastFormTick() >= getLastEditTick()) {
+          e.preventDefault();
+          if (undoFormAction()) return;
+        }
+
+      }
 
       if (editState.on) {
         const k = e.key.toLowerCase();
@@ -3913,6 +4092,26 @@ function bindToolbar() {
       if (e.key === 'p') { e.preventDefault(); els.btnPrint.click(); return; }
     }
 
+    if (e.key === 'Escape' && !topModal()
+        && !(els.scModal && !els.scModal.hidden)) {
+
+      if (isFieldPlacing()) { e.preventDefault(); stopFieldPlacing(); return; }
+
+      if (els.fieldPop && !els.fieldPop.hidden) {
+        e.preventDefault(); closeFieldCfg(); return;
+      }
+
+      if (els.morePop && !els.morePop.hidden) {
+        e.preventDefault(); els.morePop.hidden = true; return;
+      }
+
+      if (e.target && e.target.closest && e.target.closest('.form-layer')) {
+        e.preventDefault();
+        if (e.target.blur) e.target.blur();
+        return;
+      }
+    }
+
     if (typing) return;
 
     if (e.key === '?' || e.key === '？') {
@@ -3924,6 +4123,10 @@ function bindToolbar() {
     }
 
     if (!state.pdf) return;
+
+    if ((e.key === 'Delete' || e.key === 'Backspace') && getSelectedField()) {
+      if (deleteSelectedField()) { e.preventDefault(); return; }
+    }
 
     switch (e.key) {
       case 'PageDown': case 'j': case 'J':
@@ -3941,8 +4144,14 @@ function bindToolbar() {
       case 'Escape': {
 
         if (topModal()) break;
-        if (topPopup()) { hideSelMenu(); closeAnnotPop(); break; }
+        if (topPopup()) {
+          hideSelMenu(); closeAnnotPop(); closeBoxCfg(); break;
+        }
         if (isTypingTarget(e.target)) break;
+        if (isBoxAnnotActive()) { e.preventDefault(); deactivateBoxAnnot(); break; }
+        if (isFieldPlacing()) { e.preventDefault(); stopFieldPlacing(); break; }
+
+        if (getSelectedField()) { e.preventDefault(); clearFieldSelection(); break; }
         if (els.sidePanel && !els.sidePanel.hidden) {
           e.preventDefault(); setEditMode(false); break;
         }
@@ -3998,8 +4207,14 @@ function cacheAllEls() {
     'pageInput', 'pageTotal', 'btnNext', 'btnLast',
     'zoomGroup', 'zoomSep', 'btnZoomOut', 'zoomSelect', 'btnZoomIn',
     'toolGroup', 'toolGroupSep', 'btnRotate', 'btnDark', 'btnFitWidth',
+    'boxSep', 'boxGroup', 'btnBoxAnnot', 'btnBoxCfg', 'boxPop',
+    'fieldSep', 'fieldGroup', 'btnFormField', 'btnFieldCfg', 'fieldPop',
+    'fieldType', 'fieldMulti', 'fieldHint', 'fieldUndo', 'fieldCancel',
     'searchWrap', 'searchInput', 'searchClear', 'searchCount', 'searchNav',
     'btnPrevHit', 'btnNextHit', 'searchSep', 'fileGroup', 'btnExportTop',
+    'btnMore', 'morePop',
+    'btnSign', 'signMask', 'signKey', 'signCert', 'signReason',
+    'signVisible', 'signTsa', 'signErr', 'signCancel', 'signGo',
     'btnLang', 'langLabel',
 
     'btnHelp', 'scModal', 'scClose', 'scBody',
@@ -4016,7 +4231,8 @@ function cacheAllEls() {
     'annotActions', 'btnExportMd', 'btnExportJson',
     'progressBar', 'progressFill', 'progressMarkers',
     'stageBar', 'stageText', 'stageSave', 'stageDrop',
-    'selMenu', 'annotPop', 'apTag', 'apText', 'apNote', 'apSave', 'apCancel', 'apDelete',
+    'selMenu', 'smColors', 'annotPop', 'apTag', 'apText', 'apNote',
+    'apColors', 'apSave', 'apCancel', 'apDelete',
 
     'editGroup', 'editSep', 'btnEditMode', 'editPalette', 'editColor',
     'sidePanel', 'sideClose', 'sideTitle',
@@ -4042,6 +4258,8 @@ function cacheAllEls() {
     'newOk', 'newCancel',
 
     'btnInsertImage', 'imagePicker',
+
+    'saveChip', 'savePop', 'savePath', 'saveNow', 'saveInplaceNote',
   ]);
   els.sideBody = document.querySelector('.side-body');
 }
@@ -4108,6 +4326,55 @@ function placeSearchBox() {
   else target.append(...parts);
 }
 
+function bindAutosave() {
+  setPayloadProvider(async () => {
+    const payload = buildExportPayload();
+    try {
+      const annots = await annotationsToPdfItems();
+      if (annots.length) payload.annotations = annots;
+    } catch (e) {
+
+      console.warn(t('批注换算失败，自动保存的副本将不含批注：'), e);
+    }
+    return payload;
+  });
+
+  setWeldHandler(reloadAfterWeld);
+  bindAutosaveUI();
+}
+
+async function reloadAfterWeld(r) {
+  const cur = tabs.active();
+  if (!cur || cur.home) return;
+  const page = state.currentPage;
+  const path = state.filePath || (r && r.path);
+  const name = state.fileName;
+  const did = (r && r.docId) || state.docId;
+  if (!path) return;
+
+  annState.items = [];
+  annState.ext = [];
+  annState.activeId = null;
+  editState.objects = [];
+  editState.pages = { order: null, delete: [], rotate: {}, insert: [] };
+  resetFormState(did || path);
+  resetCreated();
+  resetAutosaveUI();
+
+  state.stage = { id: null, path: null };
+  updateStageBar(false);
+
+  tabs.close(cur.id);
+  try {
+    await loadPdfFromPath(path, name, did);
+    if (page > 1) goToPage(page);
+  } catch (e) {
+
+    toast(t('原文件已写回，但重新打开失败：') + (e.message || e) +
+      t('请手动打开该文件。'), 7000);
+  }
+}
+
 async function init() {
 
   await initI18n();
@@ -4131,8 +4398,26 @@ async function init() {
     applyStagePreview,
     askPassword,
   });
+
+  initBoxAnnot({
+    openAnnotPop,
+    exitEditMode: () => { if (editState.on) setEditMode(false); },
+  });
+
+  setCreatedProvider(createdForPage);
+  initFormCreate({
+    exitEditMode: () => { if (editState.on) setEditMode(false); },
+    existingNames: () => getSeenNames(),
+
+    isSelectTool: () => editState.on && editState.tool === 'select',
+
+    onChange: () => scheduleEditSave(),
+  });
+  bindMoreMenu();
+  initSignUI({ payload: () => buildExportPayload() });
   bindToolbar();
   bindShortcutsUI();
+  bindAutosave();
   window.addEventListener('resize', onResize);
 
   placeSearchBox();

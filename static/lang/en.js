@@ -110,6 +110,10 @@ export default {
   '全部': 'All',
   '读取标注失败': 'Could not read annotations',
   '标注保存失败：': 'Could not save annotations: ',
+  '标注读取失败，先别急着改，刷新一次试试':
+    'Could not load annotations \u2014 refresh before editing',
+  '这份文档的数据由更新版本保存，部分内容可能显示不全':
+    'This document\u2019s data was saved by a newer version; some content may not display correctly',
   '本文档自带 {length} 条 PDF 注释，已列入左侧「标注」（只读）': 'This document carries {length} native PDF comment(s); they are listed under Annotations (read-only)',
   '批注换算失败，导出将不含批注：': 'Could not convert annotations; the export will not include them: ',
 
@@ -167,6 +171,57 @@ export default {
   '读取编辑数据失败：': 'Could not read edit data: ',
   '有未保存的改动…': 'Unsaved changes…',
   '改动已保存': 'Changes saved',
+
+  '自动保存': 'Auto-save',
+  '保存中…': 'Saving…',
+  '保存失败': 'Save failed',
+  '数据已保存': 'Data saved',
+  '已保存 {time}': 'Saved {time}',
+  '自动保存失败：': 'Auto-save failed: ',
+  '改动会自动落盘。点这里看/改保存位置':
+    'Changes are saved automatically. Click to view or change where.',
+  '最近写入：{path}': 'Last written: {path}',
+  '自动保存位置': 'Auto-save location',
+  '只存数据': 'Data only',
+  '改动存成 json，源文件与副本都不动。要拿 PDF 用「导出」。':
+    'Changes go into a json file. Neither the source nor a copy is touched. Use Export to get a PDF.',
+  '写工作副本（推荐）': 'Write a working copy (recommended)',
+  '每轮改动刷进一份独立 PDF，源文件一个字节都不动。':
+    'Each round of changes is flushed into a separate PDF. The source file is never touched.',
+  '写回源文件': 'Write back to source',
+  '先备份原件，再覆盖它。写完这一轮编辑就焊进 PDF 了。':
+    'Back up the original, then overwrite it. After that this round of edits is baked into the PDF.',
+  '改动会自动落盘，不需要点保存。':
+    'Changes are saved automatically; there is no Save button.',
+  '立即保存': 'Save now',
+  '「只存数据」不会产出 PDF，要拿文件请用「导出」':
+    '"Data only" does not produce a PDF. Use Export to get a file.',
+  '已写回原文件：{name}': 'Written back to: {name}',
+  '（原件备份在 backup/）': ' (original backed up under backup/)',
+  '发现 {when} 未保存的改动（{a} 条标注、{b} 个编辑对象）。\n\n这通常意味着上次程序被强行关闭了。\n恢复：用这份草稿覆盖当前内容。\n放弃：保持磁盘上已保存的版本。':
+    'Found unsaved changes from {when} ({a} annotations, {b} edited objects).\n\nThis usually means the app was closed unexpectedly.\nRestore: overwrite the current content with this draft.\nDiscard: keep the version already on disk.',
+  '已放弃这次未保存的改动': 'Discarded the unsaved changes',
+  '已恢复未保存的改动': 'Restored the unsaved changes',
+  '批注换算失败，自动保存的副本将不含批注：':
+    'Could not convert annotations; the auto-saved copy will not contain them: ',
+  '原文件已写回，但当前已切到别的文档。请重新打开该文件再继续编辑。':
+    'The original was written back, but you have switched to another document. Reopen that file before editing further.',
+  '仅存数据': 'Data only',
+  '这份文档没有可覆盖的原文件（新建或从本地拖入），已改为写工作副本。':
+    'This document has no original file to overwrite (new document, or dropped in from disk). Switched to writing a working copy.',
+  '这份文档没有原文件（新建或从本地拖入），选它会改为写工作副本。':
+    'This document has no original file (new, or dropped in from disk); this option falls back to a working copy.',
+  '已新建空白文档：用左侧工具加文字 / 图形。改动会自动存成工作副本，要成品点「导出」。':
+    'Blank document created. Add text or shapes with the tools on the left. Changes are saved into a working copy automatically; use Export to get the final file.',
+  '加密文档 · 用导出': 'Encrypted · use Export',
+  '加密文档不走自动保存（会产出明文）。要保存改动请用「导出」，并在那里保持加密。':
+    'Encrypted documents skip auto-save (it would produce a plaintext file). Use Export and keep encryption on.',
+  '加密文档不走自动保存（会产出明文）。请用「导出」并保持加密。':
+    'Encrypted documents skip auto-save (it would produce a plaintext file). Use Export with encryption on.',
+  '新文档 · 改动自动保存，要成品点「导出」':
+    'New document · changes are auto-saved; use Export for the final file',
+  '原文件已写回，但重新打开失败：': 'The original was written back, but reopening it failed: ',
+  '请手动打开该文件。': ' Open the file manually.',
   '文字不能为空。要删掉这段文字，请用选择工具删掉对象': 'Text cannot be empty. To remove this text, delete the object with the Select tool.',
   '文字不能为空。要整段删掉，请用涂黑工具': 'Text cannot be empty. To remove a whole paragraph, use the redaction tool.',
 
@@ -514,6 +569,93 @@ export default {
   '已导出图片': 'Image exported',
   '已导出 {n} 张图片': 'Exported {n} images',
 
+  '区域框注': 'Callout box',
+  '区域框注：点一次框选，再点一次调参数':
+    'Callout box: click once to draw, again for options',
+  '框注参数': 'Callout box options',
+  '蓝': 'Blue',
+  '红': 'Red',
+  '橙': 'Amber',
+  '绿': 'Green',
+  '灰': 'Grey',
+  '边框': 'Border',
+  '细线': 'Hairline',
+  '标准': 'Standard',
+  '粗线': 'Thick',
+  '填充': 'Fill',
+  '无填充': 'None',
+  '淡填充': 'Light',
+  '明显填充': 'Solid',
+  '虚线边框': 'Dashed border',
+  '更多颜色': 'More colours',
+  '数字签名': 'Digital signature',
+  '签名并保存': 'Sign and save',
+  '签名中…': 'Signing…',
+  '私钥（PEM）': 'Private key (PEM)',
+  '证书（PEM / DER）': 'Certificate (PEM / DER)',
+  '签名理由（可选）': 'Reason (optional)',
+  '在页面上显示签名框': 'Show a signature box on the page',
+  '选择私钥文件': 'Choose the private key file',
+  '选择证书文件': 'Choose the certificate file',
+  '例如：确认无误': 'e.g. Approved',
+  '先选私钥文件（PEM）': 'Pick the private key file first (PEM)',
+  '先选证书文件': 'Pick the certificate file first',
+  '已签名：{name}': 'Signed: {name}',
+  '文件已保存到：{path}': 'File saved to: {path}',
+  '加时间戳（RFC 3161，需要联网）': 'Add a timestamp (RFC 3161, needs network)',
+  '（时间戳 {time}）': ' (timestamp {time})',
+  '（时间戳没拿到，签名仍然有效）': ' (no timestamp obtained; the signature is still valid)',
+  '签完就是定稿：签名覆盖这时文件里的全部字节，之后任何改动都会让它失效。产物另存为新文件，原文件不动。':
+    'Signing finalizes the file: the signature covers every byte as it is now, and any later change invalidates it. The result is saved as a new file; the original is untouched.',
+  '当前文档里有涂黑 / 替换：它们不在导出管道里，签名不会包含。请先按对应按钮另存，再对新文件签名。':
+    'This document has redaction / text replacement, which do not go through the export pipeline and would not be signed. Save them with their own button first, then sign that file.',
+  '批注换算失败，签名文件将不含批注：':
+    'Could not convert annotations; the signed file will not contain them:',
+  '更多': 'More',
+  '页面加工': 'Page tools',
+  '输出': 'Output',
+  '阅读': 'Reading',
+  '表单字段': 'Form field',
+  '可填写框': 'Fillable box',
+  '字段参数': 'Field options',
+  '类型': 'Type',
+  '文本框': 'Text box',
+  '复选框': 'Checkbox',
+  '多行文本': 'Multi-line',
+  '撤回': 'Undo last',
+  '完成': 'Done',
+  '放置可填写框：在页面上拖一个框，导出后任何阅读器都能填':
+    'Place a fillable box: drag a box on the page; any reader can fill it after export',
+  '这一页还没渲染完，稍等一下再拖':
+    'This page is still rendering \u2014 try again in a moment',
+  '框太小了，拉大一点再松手':
+    'The box is too small \u2014 drag a slightly larger one',
+  '已放置 {n} 个字段': '{n} field(s) placed',
+  '已放置 {n} 个字段，Esc 退出': '{n} field(s) placed; Esc to exit',
+  '在页面上拖一个框，拖完自动退出':
+    'Drag a box on the page; placing ends when you let go',
+  '已放置 {n} 个可填写框，再点按钮继续加':
+    '{n} fillable box(es) placed; click the button again to add more',
+  '已放置 {n} 个可填写框。再点按钮继续加':
+    '{n} fillable box(es) placed. Click the button again to add more',
+  '拖一个框就是一个空格，导出后任何阅读器都能填':
+    'One box = one blank to fill in; any reader can fill it after export',
+  '拖一个框＝留一个空位，导出后任何阅读器都能填':
+    'One dragged box = one blank to fill in; any reader can fill it after export',
+  '已删除这个字段（导出时生效）':
+    'Field deleted (applies when you export)',
+  '已选中：双击填写，Delete 删除，Esc 取消':
+    'Selected: double-click to fill, Delete to remove, Esc to cancel',
+  '，新建 {n} 个表单字段': ', {n} form field(s) added',
+  '，{n} 个字段没能创建': ', {n} form field(s) could not be created',
+  '关闭': 'Close',
+  '开始框选': 'Start drawing',
+  '在页面上拖一个框，Esc 退出':
+    'Drag a box on the page — Esc to stop',
+  '拖框即添加，Esc 退出': 'Drag to add — Esc to stop',
+  '参数只影响之后新画的框':
+    'Options apply to new boxes only',
+
   '这份文档有口令保护': 'This document is password-protected',
   '「{name}」有口令保护，请输入密码':
     '"{name}" is password-protected — enter the password',
@@ -655,6 +797,8 @@ export default {
   '权限口令太长：最多 {max} 字节':
     'Owner password is too long: at most {max} bytes',
   '，已加密（{v}）': ', encrypted ({v})',
+  '，已填 {n} 个表单项': ', {n} form field(s) filled',
+  '，{n} 个表单项没能写入': ', {n} form field(s) could not be written',
 
   '{n} 个对象': '{n} objects',
   '已删除 {n} 个对象': 'Deleted {n} objects',

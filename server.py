@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -23,6 +24,7 @@ import pdfimage
 import pdfredact
 import appenv
 import appversion
+import sidecar
 
 BASE_DIR = appenv.resource_dir()
 DATA_DIR = appenv.data_dir()
@@ -31,12 +33,17 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 ANNOT_DIR = os.path.join(DATA_DIR, "annotations")
 EDIT_DIR = os.path.join(DATA_DIR, "edits")
+def legacy_dir_for(path):
+    return os.path.join(os.path.dirname(path), ".legacy")
 EXPORT_DIR = os.path.join(DATA_DIR, "exports")
 IMAGE_DIR = os.path.join(DATA_DIR, "images")
 
 STAGE_DIR = os.path.join(DATA_DIR, "_stage")
 STAGE_ID_RE = re.compile(r"^[0-9a-f]{8,32}$")
 STAGE_KEEP_SEC = 6 * 3600
+
+AUTOSAVE_DIR = os.path.join(DATA_DIR, "_autosave")
+AUTOSAVE_KEEP_BACKUP = 10
 
 SCAN_DIRS = []
 
@@ -226,23 +233,44 @@ def valid_doc_id(did):
 def load_annotations(did):
     p = annot_path(did)
     if not os.path.isfile(p):
-        return {"ok": True, "docId": did, "items": [], "updated": 0}
+        return {"ok": True, "docId": did, "items": [], "updated": 0,
+                "schemaVersion": sidecar.SCHEMA_ANNOT}
     try:
         with open(p, "r", encoding="utf-8") as fp:
             data = json.load(fp)
         if not isinstance(data, dict):
             raise ValueError("格式错误")
         data.setdefault("items", [])
+        data, migrated = sidecar.migrate_annotations(data)
+        if migrated:
+            print("[annot] migrate v%s -> v%s  items=%s touched=%s dropped=%s doc=%s"
+                  % (migrated.get("from", "?"), migrated.get("to"),
+                     migrated.get("items"), migrated.get("touched"),
+                     migrated.get("dropped"), did))
         data["ok"] = True
         data["docId"] = did
         return data
     except Exception as exc:
         return {"ok": False, "error": f"读取标注失败: {exc}", "items": []}
 
+def _guard_and_backup(path, current, tag):
+    found, exists = sidecar.peek_version(path)
+    if not exists:
+        return
+    if found > current:
+        raise sidecar.SchemaTooNew(path, found, current)
+    if found < current:
+        dst = sidecar.backup_legacy(path, legacy_dir_for(path), current)
+        if dst:
+            print("[%s] 升级前留存 v%d -> %s" % (tag, found, dst))
+
 def save_annotations(did, items, meta=None):
     os.makedirs(ANNOT_DIR, exist_ok=True)
+    _guard_and_backup(annot_path(did), sidecar.SCHEMA_ANNOT, "annot")
+    items = sidecar.normalize_items(items)
     payload = {
         "docId": did,
+        "schemaVersion": sidecar.SCHEMA_ANNOT,
         "updated": time.time(),
         "items": items,
     }
@@ -278,6 +306,7 @@ def empty_edits(did):
     return {
         "ok": True,
         "docId": did,
+        "schemaVersion": sidecar.SCHEMA_EDITS,
         "pages": {"order": None, "delete": [], "rotate": {}, "insert": []},
         "objects": [],
         "updated": 0,
@@ -294,6 +323,12 @@ def load_edits(did):
             raise ValueError("格式错误")
         data.setdefault("pages", {})
         data.setdefault("objects", [])
+        data.setdefault("formDelete", [])
+        data, migrated = sidecar.migrate_edits(data)
+        if migrated:
+            print("[edits] migrate v%s -> v%s obj=%s doc=%s"
+                  % (migrated.get("from", "?"), migrated.get("to"),
+                     migrated.get("objects"), did))
         data["ok"] = True
         data["docId"] = did
         return data
@@ -301,13 +336,16 @@ def load_edits(did):
         return {"ok": False, "error": f"读取编辑数据失败: {exc}",
                 "pages": {}, "objects": []}
 
-def save_edits(did, pages, objects, meta=None):
+def save_edits(did, pages, objects, meta=None, form_delete=None):
     os.makedirs(EDIT_DIR, exist_ok=True)
+    _guard_and_backup(edit_path(did), sidecar.SCHEMA_EDITS, "edits")
     payload = {
         "docId": did,
+        "schemaVersion": sidecar.SCHEMA_EDITS,
         "updated": time.time(),
         "pages": pages or {},
         "objects": objects or [],
+        "formDelete": list(form_delete or []),
     }
     if meta:
         payload["doc"] = meta
@@ -316,6 +354,110 @@ def save_edits(did, pages, objects, meta=None):
         json.dump(payload, fp, ensure_ascii=False, indent=2)
     os.replace(tmp, edit_path(did))
     return payload
+
+def autosave_sub(kind):
+    return os.path.join(AUTOSAVE_DIR, kind)
+
+def _sidecar_updated(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+        return float(data.get("updated") or 0)
+    except Exception:
+        return 0.0
+
+def _safe_stem(name):
+    s = re.sub(r'[\\/:*?"<>|]', "_", str(name or "")).strip()
+    s = os.path.splitext(s)[0][:60]
+    return s or "文档"
+
+def work_copy_path(did, name):
+    return os.path.join(autosave_sub("work"),
+                        "%s-工作副本-%s.pdf" % (_safe_stem(name), did[:6]))
+
+def draft_path(did):
+    return os.path.join(autosave_sub("draft"), did + ".json")
+
+def load_draft(did):
+    try:
+        with open(draft_path(did), "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+def save_draft(did, kind, payload):
+    folder = autosave_sub("draft")
+    os.makedirs(folder, exist_ok=True)
+    cur = load_draft(did) or {"docId": did, "schemaVersion": 1}
+    cur["docId"] = did
+    cur["schemaVersion"] = 1
+    cur["updated"] = time.time()
+    cur[kind] = {"savedAt": time.time(), "data": payload}
+    tmp = draft_path(did) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fp:
+        json.dump(cur, fp, ensure_ascii=False)
+    os.replace(tmp, draft_path(did))
+    return cur
+
+def drop_draft(did, kind=None):
+    p = draft_path(did)
+    if kind:
+        cur = load_draft(did)
+        if cur is None:
+            return
+        cur.pop(kind, None)
+        if any(k in cur for k in ("annot", "edits")):
+            tmp = p + ".tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as fp:
+                    json.dump(cur, fp, ensure_ascii=False)
+                os.replace(tmp, p)
+            except OSError:
+                pass
+            return
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+
+def _safe_remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+def _rotate_backups(folder, stem, keep):
+    try:
+        names = sorted(n for n in os.listdir(folder)
+                       if n.startswith(stem + ".") and n.lower().endswith(".pdf"))
+    except OSError:
+        return 0
+    extra = len(names) - keep
+    if extra <= 0:
+        return 0
+    n = 0
+    for name in names[:extra]:
+        try:
+            os.remove(os.path.join(folder, name))
+            n += 1
+        except OSError:
+            pass
+    return n
+
+def backup_original(path):
+    folder = autosave_sub("backup")
+    os.makedirs(folder, exist_ok=True)
+    stem = _safe_stem(os.path.basename(path))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    dst = os.path.join(folder, "%s.%s.pdf" % (stem, stamp))
+    n = 1
+    while os.path.exists(dst):
+        dst = os.path.join(folder, "%s.%s-%d.pdf" % (stem, stamp, n))
+        n += 1
+    shutil.copy2(path, dst)
+    _rotate_backups(folder, stem, AUTOSAVE_KEEP_BACKUP)
+    return dst
 
 def sanitize_edits(pages, objects):
     dropped = 0
@@ -439,6 +581,90 @@ def sanitize_edits(pages, objects):
 
     return clean_pages, clean_objs, dropped
 
+def sanitize_forms(raw, max_fields=500, max_len=2000, max_name=200):
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in list(raw.items()):
+        if len(out) >= max_fields:
+            break
+        if not isinstance(k, str) or not k or len(k) > max_name:
+            continue
+        if isinstance(v, bool):
+            s = "Yes" if v else "Off"
+        elif isinstance(v, (str, int, float)):
+            s = str(v)
+        else:
+            continue
+        out[k] = s[:max_len]
+    return out
+
+def sanitize_create_fields(raw, max_fields=200):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for it in raw[:max_fields]:
+        if not isinstance(it, dict):
+            continue
+        rect = it.get("rect")
+        if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+            continue
+        try:
+            vals = [float(v) for v in rect]
+        except (TypeError, ValueError):
+            continue
+        if any(v != v or v in (float("inf"), float("-inf")) for v in vals):
+            continue
+        kind = str(it.get("type") or "text")
+        if kind not in ("text", "check"):
+            continue
+        try:
+            page = int(it.get("page") or 1)
+        except (TypeError, ValueError):
+            page = 1
+        val = it.get("value")
+        if kind == "check":
+            val = "Yes" if val in (True, 1, "1", "Yes", "On",
+                                   "on", "true") else "Off"
+        else:
+            val = "" if val is None else str(val)[:500]
+        label = it.get("label")
+        label = "" if label is None else str(label)[:200]
+        try:
+            label_w = float(it.get("labelW") or 0.0)
+        except (TypeError, ValueError):
+            label_w = 0.0
+        if label_w != label_w or label_w in (float("inf"), float("-inf")):
+            label_w = 0.0
+        out.append({
+            "page": page,
+            "rect": [round(v, 2) for v in vals],
+            "type": kind,
+            "name": str(it.get("name") or "")[:80],
+            "value": val,
+            "multiline": bool(it.get("multiline")),
+            "label": label,
+            "labelW": round(max(0.0, label_w), 2),
+        })
+    return out
+
+def sanitize_delete_fields(raw, max_names=2000):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    seen = set()
+    for it in raw[:max_names]:
+        if not isinstance(it, str):
+            continue
+        name = it.strip()
+        if not name or len(name) > 512:
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append(name)
+    return out
+
 def sanitize_annotations(items, max_items=5000):
     dropped = 0
     clean = []
@@ -479,14 +705,33 @@ def sanitize_annotations(items, max_items=5000):
 
         color = it.get("color")
         color = _safe_color(color) if isinstance(color, str) else "#f59e0b"
-        clean.append({
+        out = {
             "page": page,
             "type": kind,
             "rects": rects,
             "color": color,
             "note": str(it.get("note") or "")[:2000],
-        })
+        }
+        created = it.get("created")
+        if isinstance(created, (int, float)) and not isinstance(created, bool):
+            if 946684800000 <= created <= (time.time() + 86400) * 1000:
+                out["created"] = int(created)
+
+        if kind == "box":
+            out["width"] = _box_num(it.get("width"), 0.3, 8.0, 1.5)
+            out["alpha"] = _box_num(it.get("alpha"), 0.0, 0.8, 0.0)
+            out["dash"] = bool(it.get("dash"))
+        clean.append(out)
     return clean, dropped
+
+def _box_num(v, lo, hi, default):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    if f != f or f in (float("inf"), float("-inf")):
+        return default
+    return max(lo, min(hi, f))
 
 def unique_out_path(path):
     if not os.path.exists(path):
@@ -571,17 +816,7 @@ def _safe_float(v, default=0.0):
         return default
     return f
 
-def _safe_color(v):
-    if not isinstance(v, str):
-        return "#000000"
-    s = v.strip()
-    if re.fullmatch(r"#[0-9a-fA-F]{3}", s) or re.fullmatch(r"#[0-9a-fA-F]{6}", s):
-        return s
-    m = re.fullmatch(r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)", s)
-    if m:
-        vals = [min(255, int(x)) for x in m.groups()]
-        return "#%02x%02x%02x" % tuple(vals)
-    return "#000000"
+_safe_color = sidecar.safe_color
 
 def _safe_font(v):
     allowed = {
@@ -772,6 +1007,19 @@ class Handler(BaseHTTPRequestHandler):
     def send_error_json(self, status, message):
         self.send_json({"ok": False, "error": message, "code": message}, status=status)
 
+    def _drain_body(self, length, cap=8 * 1024 * 1024):
+        if length <= 0:
+            return
+        if length > cap:
+            self.close_connection = True
+            return
+        left = length
+        while left > 0:
+            chunk = self.rfile.read(min(65536, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
@@ -802,6 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_notes(query)
             if route == "/api/edits":
                 return self.api_get_edits(query)
+            if route == "/api/draft":
+                return self.api_get_draft(query)
             if route == "/api/pdfinfo":
                 return self.api_pdfinfo(query)
             if route == "/api/paragraphs":
@@ -834,6 +1084,10 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
         self._sec_headers_done = False
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
         if route not in ("/api/annotations", "/api/edits", "/api/export",
                          "/api/redact", "/api/replace", "/api/reflow",
                          "/api/stage", "/api/stage/undo",
@@ -842,14 +1096,14 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/new", "/api/allow", "/api/image",
                          "/api/split", "/api/merge", "/api/print",
                          "/api/stamp", "/api/crop",
-                         "/api/unlock", "/api/upload"):
+                         "/api/unlock", "/api/upload",
+                         "/api/autosave", "/api/draft", "/api/draft/clear",
+                         "/api/sign"):
+            self._drain_body(length)
             return self.send_error_json(404, "未找到该路径")
         if not self.check_trusted_request(route, "POST"):
+            self._drain_body(length)
             return
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = 0
         if route == "/api/image":
             limit = MAX_IMAGE_BODY
         elif route in ("/api/print", "/api/upload"):
@@ -857,6 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             limit = MAX_BODY
         if length <= 0 or length > limit:
+            self.close_connection = True
             return self.send_error_json(413, "请求体过大或为空")
 
         raw = self.rfile.read(length)
@@ -873,6 +1128,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_annotations(payload)
         if route == "/api/edits":
             return self._post_edits(payload)
+        if route == "/api/sign":
+            return self._post_sign(payload)
+        if route == "/api/autosave":
+            return self._post_autosave(payload)
+        if route == "/api/draft":
+            return self._post_draft(payload)
+        if route == "/api/draft/clear":
+            return self._post_draft_clear(payload)
         if route == "/api/redact":
             return self._post_redact(payload)
         if route == "/api/replace":
@@ -923,8 +1186,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with _annot_lock:
                 saved = save_annotations(did, items, payload.get("doc"))
-            self.send_json({"ok": True, "count": len(items),
+            drop_draft(did, "annot")
+            self.send_json({"ok": True, "count": len(saved["items"]),
                             "updated": saved["updated"]})
+        except sidecar.SchemaTooNew as exc:
+            self.send_error_json(409, str(exc))
         except Exception as exc:
             self.send_error_json(500, f"保存失败: {exc}")
 
@@ -1025,9 +1291,12 @@ class Handler(BaseHTTPRequestHandler):
 
         pages, objects, dropped = sanitize_edits(
             payload.get("pages"), payload.get("objects"))
+        form_delete = sanitize_delete_fields(payload.get("formDelete"))
         try:
             with _edit_lock:
-                saved = save_edits(did, pages, objects, payload.get("doc"))
+                saved = save_edits(did, pages, objects, payload.get("doc"),
+                                   form_delete=form_delete)
+            drop_draft(did, "edits")
             self.send_json({
                 "ok": True,
                 "objects": len(objects),
@@ -1035,8 +1304,136 @@ class Handler(BaseHTTPRequestHandler):
                 "dropped": dropped,
                 "updated": saved["updated"],
             })
+        except sidecar.SchemaTooNew as exc:
+            self.send_error_json(409, str(exc))
         except Exception as exc:
             self.send_error_json(500, f"保存失败: {exc}")
+
+    def _post_autosave(self, payload):
+        target = str(payload.get("target") or "copy").strip().lower()
+        if target not in ("copy", "inplace"):
+            return self.send_error_json(400, "target 只能是 copy 或 inplace")
+
+        source = urllib.parse.unquote(str(payload.get("source") or ""))
+        dest = urllib.parse.unquote(str(payload.get("path") or "")) or source
+        if not source:
+            return self.send_error_json(400, "缺少 source 参数")
+
+        try:
+            real_src = os.path.realpath(source)
+            if not os.path.isfile(real_src):
+                return self.send_error_json(404, "内容源不存在")
+            if not is_allowed(real_src):
+                return self.send_error_json(403, "该文件不在允许的扫描目录内")
+            if target == "inplace":
+                real_dst = os.path.realpath(dest)
+                if not os.path.isfile(real_dst):
+                    return self.send_error_json(404, "要覆盖的文件不存在")
+                if not is_allowed(real_dst):
+                    return self.send_error_json(403, "该文件不在允许的扫描目录内")
+                if not real_dst.lower().endswith(".pdf"):
+                    return self.send_error_json(400, "只能覆盖 .pdf 文件")
+                if is_within(real_dst, [STAGE_DIR]):
+                    return self.send_error_json(
+                        400, "这是预览暂存文件，没有可覆盖的原件")
+        except OSError:
+            return self.send_error_json(404, "文件不存在")
+
+        did = payload.get("docId")
+        if not valid_doc_id(did):
+            return self.send_error_json(400, "docId 无效")
+
+        pages, objects, dropped = sanitize_edits(
+            payload.get("pages"), payload.get("objects"))
+        annots, ann_dropped = sanitize_annotations(payload.get("annotations"))
+        dropped += ann_dropped
+        forms = sanitize_forms(payload.get("forms"))
+        create_fields = sanitize_create_fields(payload.get("createFields"))
+        delete_fields = sanitize_delete_fields(payload.get("deleteFields"))
+
+        before_n = len(objects)
+        objects = [o for o in objects if o.get("kind") != REDACT_KIND]
+        dropped += before_n - len(objects)
+
+        if target == "copy":
+            dst = work_copy_path(did, payload.get("name") or
+                                 os.path.basename(real_src))
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+            except OSError as exc:
+                return self.send_error_json(500, f"创建工作副本目录失败: {exc}")
+        else:
+            dst = real_dst
+
+        tmp = dst + ".part-%s.pdf" % os.urandom(4).hex()
+
+        enc_blocked = False
+        backup = None
+        try:
+            with _edit_lock:
+                result = pdfedit.apply_edits(
+                    real_src, tmp,
+                    {"pages": pages, "objects": objects,
+                     "annotations": annots, "forms": forms,
+                     "createFields": create_fields,
+                     "deleteFields": delete_fields},
+                    image_dir=IMAGE_DIR)
+                if result.get("source_encrypted"):
+                    enc_blocked = True
+                else:
+                    if target == "inplace":
+                        backup = backup_original(real_dst)
+                    os.replace(tmp, dst)
+        except Exception as exc:
+            _safe_remove(tmp)
+            return self.send_engine_error(exc, "自动保存失败: ")
+
+        if enc_blocked:
+            _safe_remove(tmp)
+            return self.send_error_json(
+                409, "这份文档是加密的，自动保存会产出明文；请用「导出」并保持加密")
+
+        try:
+            size = os.path.getsize(dst)
+        except OSError:
+            size = 0
+
+        self.send_json({
+            "ok": True,
+            "target": target,
+            "path": dst,
+            "backup": backup,
+            "bytes": size,
+            "docId": doc_id(dst, size) if target == "inplace" else did,
+            "dropped": dropped,
+            "at": time.time(),
+        })
+
+    def _post_draft(self, payload):
+        did = payload.get("docId")
+        if not valid_doc_id(did):
+            return self.send_error_json(400, "docId 无效")
+        kind = str(payload.get("kind") or "")
+        if kind not in ("annot", "edits"):
+            return self.send_error_json(400, "kind 只能是 annot 或 edits")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            return self.send_error_json(400, "data 必须是对象")
+        try:
+            save_draft(did, kind, data)
+        except OSError as exc:
+            return self.send_error_json(500, f"写草稿失败: {exc}")
+        self.send_json({"ok": True, "at": time.time()})
+
+    def _post_draft_clear(self, payload):
+        did = payload.get("docId")
+        if not valid_doc_id(did):
+            return self.send_error_json(400, "docId 无效")
+        kind = payload.get("kind")
+        if kind not in (None, "annot", "edits"):
+            return self.send_error_json(400, "kind 只能是 annot 或 edits")
+        drop_draft(did, kind)
+        self.send_json({"ok": True})
 
     def _post_drop_row(self, payload):
         src = urllib.parse.unquote(str(payload.get("path") or ""))
@@ -1783,6 +2180,110 @@ class Handler(BaseHTTPRequestHandler):
                         "name": os.path.basename(out_path),
                         "pages": result["pages"]})
 
+    def _post_sign(self, payload):
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        if not src:
+            return self.send_error_json(400, "缺少 path 参数")
+        try:
+            real = os.path.realpath(src)
+            if not os.path.isfile(real):
+                return self.send_error_json(404, "源文件不存在")
+            if not is_allowed(real):
+                return self.send_error_json(403, "该文件不在允许的扫描目录内")
+        except OSError:
+            return self.send_error_json(404, "源文件不存在")
+
+        key_pem = payload.get("key")
+        if not isinstance(key_pem, str) or "BEGIN" not in key_pem:
+            return self.send_error_json(400, "缺少私钥（PEM）")
+        cert_pem = payload.get("cert")
+        if isinstance(cert_pem, str) and "BEGIN CERTIFICATE" in cert_pem:
+            cert_text = cert_pem
+        elif isinstance(payload.get("certDer"), str):
+            try:
+                cert_text = base64.b64decode(payload.get("certDer"))
+            except Exception:
+                return self.send_error_json(400, "证书不是合法的 base64")
+        else:
+            return self.send_error_json(400, "缺少证书（PEM 或 DER）")
+
+        pages, objects, dropped = sanitize_edits(
+            payload.get("pages"), payload.get("objects"))
+        annots, ann_dropped = sanitize_annotations(payload.get("annotations"))
+        dropped += ann_dropped
+        forms = sanitize_forms(payload.get("forms"))
+        create_fields = sanitize_create_fields(payload.get("createFields"))
+        delete_fields = sanitize_delete_fields(payload.get("deleteFields"))
+
+        before_n = len(objects)
+        objects = [o for o in objects if o.get("kind") != REDACT_KIND]
+        dropped += before_n - len(objects)
+
+        hint = payload.get("name")
+        stem_src = hint.strip() if isinstance(hint, str) and hint.strip() else \
+            os.path.splitext(os.path.basename(real))[0]
+        stem = re.sub(r'[\\/:*?"<>|]', "_", stem_src)[:60] or "文档"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        out_path = unique_out_path(
+            os.path.join(EXPORT_DIR, f"{stem}-已签名-{stamp}.pdf"))
+        tmp = os.path.join(STAGE_DIR, "sign-%s.pdf" % uuid.uuid4().hex[:12])
+
+        rect = (0, 0, 0, 0)
+        if payload.get("visible"):
+            try:
+                import pdfbatch
+                d0 = pdfbatch.open_doc(real)
+                pr = d0.resolve(d0.page_refs()[0])
+                mb = d0.resolve(pr.get("MediaBox")) or [0, 0, 595, 842]
+                x1 = float(mb[2]) - 24
+                y0 = float(mb[1]) + 24
+                rect = (x1 - 180, y0, x1, y0 + 48)
+            except Exception:
+                rect = (60, 40, 240, 88)
+
+        reason = payload.get("reason") if isinstance(payload.get("reason"), str) else ""
+        try:
+            with _edit_lock:
+                pdfedit.apply_edits(
+                    real, tmp,
+                    {"pages": pages, "objects": objects,
+                     "annotations": annots, "forms": forms,
+                     "createFields": create_fields,
+                     "deleteFields": delete_fields},
+                    image_dir=IMAGE_DIR)
+                import pdfsign
+                tsa_arg = payload.get("tsa")
+                if isinstance(tsa_arg, str) and tsa_arg.startswith("http"):
+                    tsa_arg = [tsa_arg]
+                else:
+                    tsa_arg = bool(tsa_arg)
+                stat = pdfsign.sign_pdf(
+                    tmp, out_path, key_pem, cert_text,
+                    page=1, rect=rect, reason=reason[:200], tsa=tsa_arg)
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        except Exception as exc:
+            return self.send_engine_error(exc, "签名失败: ")
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+        self.send_json({
+            "ok": True,
+            "path": out_path,
+            "name": os.path.basename(out_path),
+            "bytes": stat["bytes"],
+            "cms": stat["cms"],
+            "keyBits": stat["keyBits"],
+            "signedAt": stat["signedAt"],
+            "timestamp": stat.get("timestamp"),
+            "tsWarn": stat.get("tsWarn") or "",
+            "dropped": dropped,
+        })
+
     def _post_export(self, payload):
         src = urllib.parse.unquote(str(payload.get("path") or ""))
         if not src:
@@ -1807,6 +2308,11 @@ class Handler(BaseHTTPRequestHandler):
         annots, ann_dropped = sanitize_annotations(payload.get("annotations"))
         dropped += ann_dropped
 
+        forms = sanitize_forms(payload.get("forms"))
+
+        create_fields = sanitize_create_fields(payload.get("createFields"))
+        delete_fields = sanitize_delete_fields(payload.get("deleteFields"))
+
         before_n = len(objects)
         objects = [o for o in objects if o.get("kind") != REDACT_KIND]
         dropped += before_n - len(objects)
@@ -1828,7 +2334,9 @@ class Handler(BaseHTTPRequestHandler):
                 result = pdfedit.apply_edits(
                     real, out_path,
                     {"pages": pages, "objects": objects,
-                     "annotations": annots},
+                     "annotations": annots, "forms": forms,
+                     "createFields": create_fields,
+                     "deleteFields": delete_fields},
                     image_dir=IMAGE_DIR,
                     security=enc)
         except Exception as exc:
@@ -1889,6 +2397,13 @@ class Handler(BaseHTTPRequestHandler):
                              "aes-256" if enc.r >= 5 else "aes-128")
         self.send_header("X-Export-Pages", str(result.get("pages", 0)))
         self.send_header("X-Export-Objects", str(result.get("objects", 0)))
+        _fs = result.get("forms") or {}
+        self.send_header("X-Form-Filled", str(int(_fs.get("filled") or 0)))
+        self.send_header("X-Form-Skipped", str(len(_fs.get("skipped") or [])))
+        _fc = result.get("formCreate") or {}
+        self.send_header("X-Form-Created", str(int(_fc.get("created") or 0)))
+        self.send_header("X-Form-Create-Skipped",
+                         str(len(_fc.get("skipped") or [])))
         self.send_header("X-Export-Dropped", str(dropped))
         self.send_header("X-Export-Annots",
                          str((result.get("annotations") or {}).get("written", 0)))
@@ -2498,6 +3013,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(500, data.get("error", "读取失败"))
         self.send_json(data)
 
+    def api_get_draft(self, query):
+        did = (query.get("doc") or [""])[0]
+        if not valid_doc_id(did):
+            return self.send_error_json(400, "doc 参数无效")
+        data = load_draft(did)
+        if not data:
+            return self.send_json({"ok": True, "exists": False})
+        out = {"ok": True, "exists": True, "updated": data.get("updated") or 0}
+        for kind in ("annot", "edits"):
+            block = data.get(kind)
+            if isinstance(block, dict):
+                out[kind] = block
+        out["annotSaved"] = _sidecar_updated(annot_path(did))
+        out["editsSaved"] = _sidecar_updated(edit_path(did))
+        self.send_json(out)
+
     def api_pdfinfo(self, query):
         paths = query.get("path", [])
         if not paths:
@@ -2556,7 +3087,8 @@ class Handler(BaseHTTPRequestHandler):
             real = os.path.realpath(target)
             if not os.path.isfile(real):
                 return self.send_error_json(404, "文件不存在")
-            if not is_allowed(real, query, self):
+            if not (is_allowed(real, query, self)
+                    or is_within(real, [EXPORT_DIR, STAGE_DIR])):
                 return self.send_error_json(403, "该文件不在允许的扫描目录内")
             if not real.lower().endswith(".pdf"):
                 return self.send_error_json(403, "只允许用系统程序打开 PDF")
@@ -2721,7 +3253,7 @@ def clean_print_temp():
 
 def main():
     global SCAN_DIRS, PORT, EXPORT_DIR, EDIT_DIR, ANNOT_DIR, STAGE_DIR
-    global IMAGE_DIR
+    global IMAGE_DIR, AUTOSAVE_DIR
 
     for _stream in (sys.stdout, sys.stderr):
         try:
@@ -2751,6 +3283,9 @@ def main():
                     help="预览暂存目录，默认 <项目>/_stage（测试必须重定向）")
     ap.add_argument("--image-dir", default=None,
                     help="插入图片的存放目录，默认 <数据目录>/images")
+    ap.add_argument("--autosave-dir", default=None,
+                    help="自动保存根目录（工作副本/草稿/备份），"
+                         "默认 <数据目录>/_autosave（测试必须重定向）")
     args = ap.parse_args()
 
     for _f in getattr(args, "allow", []) or []:
@@ -2768,8 +3303,12 @@ def main():
         STAGE_DIR = os.path.realpath(args.stage_dir)
     if args.image_dir:
         IMAGE_DIR = os.path.realpath(args.image_dir)
+    if args.autosave_dir:
+        AUTOSAVE_DIR = os.path.realpath(args.autosave_dir)
     for _d in (EXPORT_DIR, EDIT_DIR, ANNOT_DIR, STAGE_DIR, IMAGE_DIR):
         os.makedirs(_d, exist_ok=True)
+    for _kind in ("work", "draft", "backup"):
+        os.makedirs(autosave_sub(_kind), exist_ok=True)
 
     if appenv.FROZEN:
         try:

@@ -1,5 +1,7 @@
 import { t } from '/static/i18n.js';
+import { normalizeColor } from '/static/swatches.js';
 import { state, els, api, toast, uid, escapeHtml } from '/static/core.js';
+import { requestFlush, requestDraft } from '/static/autosave.js';
 
 export const annState = {
   docId: null,
@@ -12,29 +14,49 @@ export const annState = {
 
 let saveTimer = null;
 
+let annLoaded = false;
+
 export async function loadAnnotations(docId) {
   annState.docId = docId;
   annState.items = [];
   annState.ext = [];
   annState.activeId = null;
+  annLoaded = false;
   if (!docId) { renderAnnotList(); return; }
   try {
     const data = await api(`/api/annotations?doc=${encodeURIComponent(docId)}`);
-    if (data.ok) annState.items = data.items || [];
+    if (data.ok) {
+      annState.items = data.items || [];
+      annLoaded = true;
+
+      if (data.newer) {
+        toast(t('这份文档的数据由更新版本保存，部分内容可能显示不全'), 4200);
+      }
+    }
   } catch (err) {
     console.warn(t('读取标注失败'), err);
+
+    toast(t('标注读取失败，先别急着改，刷新一次试试'), 4200);
   }
   renderAnnotList();
   repaintAnnotations();
 }
 
 export function scheduleSave() {
+
+  annLoaded = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(doSave, 400);
+
+  requestDraft('annot', { items: annState.items });
+
+  requestFlush();
 }
 
 export async function doSave() {
-  if (!annState.docId) return;
+  if (!annState.docId) return false;
+
+  if (!annLoaded) return false;
   try {
     await api('/api/annotations', {
       method: 'POST',
@@ -44,8 +66,10 @@ export async function doSave() {
         items: annState.items,
       },
     });
+    return true;
   } catch (err) {
     toast(t('标注保存失败：') + err.message, 2600);
+    return false;
   }
 }
 
@@ -191,6 +215,28 @@ export function addAnnotation(sel, type, color, note = '') {
     note,
     created: Date.now(),
   };
+  return pushItem(item);
+}
+
+export function addBoxAnnotation(page, rect, opts = {}) {
+  const item = {
+    id: uid(),
+    type: 'box',
+    color: opts.color || '#2563eb',
+    page,
+    rect,
+    note: opts.note || '',
+    width: opts.width != null ? opts.width : 1.5,
+    alpha: opts.alpha != null ? opts.alpha : 0,
+    dash: !!opts.dash,
+    parts: [],
+    text: '',
+    created: Date.now(),
+  };
+  return pushItem(item);
+}
+
+function pushItem(item) {
   annState.items.push(item);
   scheduleSave();
   renderAnnotList();
@@ -337,6 +383,38 @@ function extBoxes(ex, vp) {
   return out;
 }
 
+function partsOf(an) {
+  if (Array.isArray(an.parts) && an.parts.length) return an.parts;
+  const a = an.anchor;
+  if (a && a.itemIndex != null && a.charEnd > a.charStart) {
+    return [{ itemIndex: a.itemIndex, charStart: a.charStart, charEnd: a.charEnd }];
+  }
+  return [];
+}
+
+function sliceMatches(span, start, end, text) {
+  const want = String(text || '').replace(/\s+/g, '');
+  if (!want) return true;
+  const raw = span.dataset.orig !== undefined ? span.dataset.orig : span.textContent;
+  const got = String(raw || '').slice(start, end).replace(/\s+/g, '');
+  if (!got) return false;
+  if (got === want) return true;
+
+  return want.indexOf(got) >= 0 || got.indexOf(want) >= 0;
+}
+
+function locateSpanByText(rec, text) {
+  const needle = String(text || '').trim();
+  if (needle.length < 2 || !rec || !rec.wrap) return null;
+  const spans = rec.wrap.querySelectorAll('.text-layer span');
+  for (const span of spans) {
+    const raw = span.dataset.orig !== undefined ? span.dataset.orig : span.textContent;
+    const i = raw.indexOf(needle);
+    if (i >= 0) return { span, start: i, end: i + needle.length };
+  }
+  return null;
+}
+
 export function paintPageAnnotations(rec) {
 
   const old = rec.wrap.querySelector('.annot-layer');
@@ -358,12 +436,33 @@ export function paintPageAnnotations(rec) {
     if (an.type === 'box' && an.rect) {
       const el = document.createElement('div');
       el.className = 'an an-box';
-      el.style.left = an.rect.x + '%';
-      el.style.top = an.rect.y + '%';
-      el.style.width = an.rect.w + '%';
-      el.style.height = an.rect.h + '%';
+
+      const rr = an.rect;
+      const rot = ((state.rotation || 0) % 360 + 360) % 360;
+      let bx = rr.x;
+      let by = rr.y;
+      let nbw = rr.w;
+      let nbh = rr.h;
+      if (rot === 90) {
+        bx = 1 - rr.y - rr.h; by = rr.x; nbw = rr.h; nbh = rr.w;
+      } else if (rot === 180) {
+        bx = 1 - rr.x - rr.w; by = 1 - rr.y - rr.h;
+      } else if (rot === 270) {
+        bx = rr.y; by = 1 - rr.x - rr.w; nbw = rr.h; nbh = rr.w;
+      }
+      el.style.left = (bx * 100) + '%';
+      el.style.top = (by * 100) + '%';
+      el.style.width = (nbw * 100) + '%';
+      el.style.height = (nbh * 100) + '%';
+
+      const bw = Math.max(1, (an.width != null ? an.width : 1.5) * (state.scale || 1));
+      el.style.border = bw + 'px ' + (an.dash ? 'dashed' : 'solid') + ' ' + (an.color || '#2563eb');
+      el.style.background = an.alpha > 0
+        ? hexToRgba(an.color || '#2563eb', an.alpha)
+        : 'transparent';
       el.style.color = an.color || '#2563eb';
       el.dataset.id = an.id;
+      el.dataset.page = rec.num;
       if (an.note) el.classList.add('has-note');
       if (an.id === annState.activeId) el.classList.add('active');
       layer.appendChild(el);
@@ -372,13 +471,34 @@ export function paintPageAnnotations(rec) {
     }
 
     const rects = [];
-    for (const part of (an.parts || [])) {
-      const span = spanByItem.get(part.itemIndex);
-      if (!span) { dbg.noSpan += 1; continue; }
+    const items = itemsOf(rec);
+    for (const part of partsOf(an)) {
+      const b = rectFromItem(rec, items, part, an.text);
+      if (b) { rects.push(b); continue; }
+      dbg.noRect += 1;
+    }
 
-      const rs = charRects(span, part.charStart, part.charEnd);
-      if (!rs.length) { dbg.noRect += 1; continue; }
-      for (const r of rs) rects.push(r);
+    if (!rects.length) {
+      for (const part of partsOf(an)) {
+        const span = spanByItem.get(part.itemIndex);
+        if (!span) { dbg.noSpan += 1; continue; }
+        if (!sliceMatches(span, part.charStart, part.charEnd, an.text)) {
+          dbg.mismatch = (dbg.mismatch || 0) + 1;
+          continue;
+        }
+        const rs = charRects(span, part.charStart, part.charEnd);
+        if (!rs.length) { dbg.noRect += 1; continue; }
+        for (const r of rs) rects.push(r);
+      }
+    }
+
+    if (!rects.length && an.text) {
+      const hit = locateSpanByText(rec, an.text);
+      if (hit) {
+        const rs = charRects(hit.span, hit.start, hit.end);
+        for (const r of rs) rects.push(r);
+        if (rs.length) dbg.byText = (dbg.byText || 0) + 1;
+      }
     }
 
     for (const r of mergeLineRuns(rects)) {
@@ -432,7 +552,7 @@ export function paintPageAnnotations(rec) {
                 t('找不到span:{noSpan} 无矩形:{noRect}', { noSpan: dbg.noSpan, noRect: dbg.noRect }));
     if (dbg.noSpan) {
       console.log(t('  可用 itemIndex:'), [...spanByItem.keys()].slice(0, 30).join(','),
-                  t(' 需要:'), mine.flatMap(a => (a.parts || []).map(p => p.itemIndex)).join(','));
+                  t(' 需要:'), mine.flatMap(a => partsOf(a).map(p => p.itemIndex)).join(','));
     }
   }
 }
@@ -505,6 +625,10 @@ function rectsViaRatio(span, start, end, textLen, pageRect) {
 
 function mergeLineRuns(rects) {
   if (!rects || !rects.length) return [];
+
+  const rot = ((state.rotation || 0) % 360 + 360) % 360;
+  if (rot === 90 || rot === 270) return mergeVerticalRuns(rects);
+
   const sorted = [...rects].sort((a, b) => a.top - b.top || a.left - b.left);
 
   const rows = [];
@@ -547,6 +671,50 @@ function mergeLineRuns(rects) {
   return out;
 }
 
+function mergeVerticalRuns(rects) {
+  const sorted = [...rects].sort((a, b) => a.left - b.left || a.top - b.top);
+
+  const cols = [];
+  for (const r of sorted) {
+    const col = cols.find(g => Math.abs(g.left - r.left)
+      <= Math.max(2.5, r.width * 0.25));
+    if (col) col.items.push(r);
+    else cols.push({ left: r.left, items: [r] });
+  }
+
+  const out = [];
+  for (const col of cols) {
+    col.items.sort((a, b) => a.top - b.top);
+    let left = Infinity;
+    let right = 0;
+    for (const r of col.items) {
+      left = Math.min(left, r.left);
+      right = Math.max(right, r.left + r.width);
+    }
+
+    let cur = null;
+    const segs = [];
+    for (const r of col.items) {
+      const bottom = r.top + r.height;
+      if (cur && r.top <= cur.bottom + 1.6) {
+        cur.bottom = Math.max(cur.bottom, bottom);
+      } else {
+        cur = { top: r.top, bottom };
+        segs.push(cur);
+      }
+    }
+    for (const s of segs) {
+      out.push({
+        left,
+        top: s.top,
+        width: Math.max(1, right - left),
+        height: Math.max(1, s.bottom - s.top),
+      });
+    }
+  }
+  return out;
+}
+
 const _tcCache = new Map();
 
 async function pageTextItems(pageNum) {
@@ -580,6 +748,42 @@ function itemRectPdf(item, start, end) {
   return [x + (s / len) * w, y, x + (e / len) * w, y + h];
 }
 
+function itemsOf(rec) {
+  const tc = rec && rec.textContent;
+  return (tc && Array.isArray(tc.items)) ? tc.items : null;
+}
+
+function itemSliceMatches(it, s, e, want) {
+  if (!want) return true;
+  const got = String(it.str || '').slice(s, e).replace(/\s+/g, '');
+  const w = String(want).replace(/\s+/g, '');
+  if (!got || !w) return false;
+  return got === w || w.includes(got) || got.includes(w);
+}
+
+function rectFromItem(rec, items, part, want) {
+  const vp = rec && rec.viewport;
+  if (!vp || !items || !items.length) return null;
+  const it = items[part.itemIndex];
+  if (!it || typeof it.str !== 'string' || !it.str.length) return null;
+
+  const len = it.str.length;
+  const s = Math.max(0, Math.min(Number(part.charStart) || 0, len));
+  const e = Math.max(s, Math.min(Number(part.charEnd) || 0, len));
+  if (e <= s) return null;
+
+  if (!itemSliceMatches(it, s, e, want)) return null;
+
+  const box = vp.convertToViewportRectangle(itemRectPdf(it, s, e));
+  if (!box || box.length !== 4) return null;
+  const left = Math.min(box[0], box[2]);
+  const top = Math.min(box[1], box[3]);
+  const w = Math.abs(box[2] - box[0]);
+  const h = Math.abs(box[3] - box[1]);
+  if (!(w > 0.4 && h > 0.4)) return null;
+  return { left, top, width: w, height: h };
+}
+
 async function pageGeom(pageNum) {
   if (!state.pdf) return null;
   try {
@@ -597,7 +801,8 @@ export async function annotationsToPdfItems() {
   const out = [];
 
   for (const an of list) {
-    const color = an.color || '#f59e0b';
+
+    const color = toHex(an.color);
     const note = an.note || '';
 
     if (an.type === 'box' && an.rect) {
@@ -608,7 +813,11 @@ export async function annotationsToPdfItems() {
       const y1 = g.y1 - (an.rect.y / 100) * g.H;
       const y0 = y1 - (an.rect.h / 100) * g.H;
       out.push({ page: an.page, type: 'box', rects: [[x0, y0, x1, y1]],
-                 color, note });
+                 color, note, created: an.created,
+
+                 width: an.width != null ? an.width : 1.5,
+                 alpha: an.alpha != null ? an.alpha : 0,
+                 dash: !!an.dash });
       continue;
     }
 
@@ -616,30 +825,41 @@ export async function annotationsToPdfItems() {
     if (!tc || !tc.items) continue;
 
     const rects = [];
-    for (const part of (an.parts || [])) {
+    for (const part of partsOf(an)) {
       const item = tc.items[part.itemIndex];
       if (!item || !item.str) continue;
       const r = itemRectPdf(item, part.charStart, part.charEnd);
       if (r[2] - r[0] > 0.1 && r[3] - r[1] > 0.1) rects.push(r);
     }
+
+    if (!rects.length && an.text) {
+      const needle = String(an.text).trim();
+      for (const item of tc.items) {
+        if (!item.str || needle.length < 2) continue;
+        const i = item.str.indexOf(needle);
+        if (i < 0) continue;
+        const r = itemRectPdf(item, i, i + needle.length);
+        if (r[2] - r[0] > 0.1 && r[3] - r[1] > 0.1) { rects.push(r); break; }
+      }
+    }
     if (!rects.length) continue;
 
-    out.push({ page: an.page, type: an.type, rects, color, note });
+    out.push({ page: an.page, type: an.type, rects, color, note,
+               created: an.created });
   }
 
   return out;
 }
 
-function hexToRgba(hex, alpha) {
+function toHex(color) {
+  return normalizeColor(color) || '#f59e0b';
+}
+
+function hexToRgba(color, alpha) {
+  const hex = normalizeColor(color);
   if (!hex) return `rgba(251,191,36,${alpha})`;
-  const h = hex.replace('#', '');
-  const v = h.length === 3
-    ? h.split('').map(c => c + c).join('')
-    : h;
-  const r = parseInt(v.slice(0, 2), 16);
-  const g = parseInt(v.slice(2, 4), 16);
-  const b = parseInt(v.slice(4, 6), 16);
-  return `rgba(${r},${g},${b},${alpha})`;
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
 
 export function renderAnnotList() {
@@ -687,6 +907,7 @@ export function renderAnnotList() {
         ${a.isExt ? `<span class="ac-src">${t('PDF 自带')}</span>` : ''}
         <span class="ac-page">${t('第 {n} 页', { n: a.page })}</span>
       </div>
+      ${a.isExt ? '' : `<button class="ac-del" data-del="${a.id}" title="${t('删除')}">&times;</button>`}
       ${a.text ? `<div class="ac-text">${escapeHtml(a.text)}</div>` : ''}
       ${a.note
         ? `<div class="ac-note">${escapeHtml(a.note)}</div>`
@@ -697,6 +918,13 @@ export function renderAnnotList() {
     card.addEventListener('click', () => {
       if (card.dataset.ext === '1') focusExt(card.dataset.id);
       else focusAnnotation(card.dataset.id);
+    });
+  });
+
+  box.querySelectorAll('.ac-del').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeAnnotation(btn.dataset.del);
     });
   });
 }

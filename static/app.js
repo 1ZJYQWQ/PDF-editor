@@ -57,6 +57,8 @@ import { placePop } from '/static/batch.js';
 
 import { initSignUI } from '/static/sign.js';
 
+import { initVerifyUI } from '/static/verify.js';
+
 import { renderSwatches } from '/static/swatches.js';
 
 import {
@@ -4215,6 +4217,8 @@ function cacheAllEls() {
     'btnMore', 'morePop',
     'btnSign', 'signMask', 'signKey', 'signCert', 'signReason',
     'signVisible', 'signTsa', 'signErr', 'signCancel', 'signGo',
+    'btnVerifySig', 'verifyMask', 'verifyFile', 'verifyBody', 'verifyErr',
+    'verifyClose', 'verifyAgain',
     'btnLang', 'langLabel',
 
     'btnHelp', 'scModal', 'scClose', 'scBody',
@@ -4415,6 +4419,7 @@ async function init() {
   });
   bindMoreMenu();
   initSignUI({ payload: () => buildExportPayload() });
+  initVerifyUI();
   bindToolbar();
   bindShortcutsUI();
   bindAutosave();

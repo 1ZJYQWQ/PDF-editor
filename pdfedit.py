@@ -1,3 +1,4 @@
+import bisect
 import hashlib
 import math
 import os
@@ -247,7 +248,53 @@ def encode_name(s):
             out.append(byte)
     return bytes(out)
 
-OBJ_RE = re.compile(rb"(\d+)\s+(\d+)\s+obj\b")
+_WS = b"\x00\t\n\x0c\r "
+
+_VALUE_HEADS = b"<[/0123456789(ntf"
+
+def _trim_eol(raw):
+    if raw.endswith(b"\r\n"):
+        return raw[:-2]
+    if raw.endswith(b"\n"):
+        return raw[:-1]
+    return raw
+
+def scan_obj_heads(data):
+    out = []
+    n = len(data)
+    pos = 0
+    while True:
+        k = data.find(b"obj", pos)
+        if k < 0:
+            break
+        pos = k + 3
+        if k < 1 or data[k - 1] not in _WS:
+            continue
+        j = k + 3
+        while j < n and data[j] in _WS:
+            j += 1
+        if j >= n or data[j] not in _VALUE_HEADS:
+            continue
+        i = k - 1
+        while i >= 0 and data[i] in _WS:
+            i -= 1
+        ge = i + 1
+        while i >= 0 and 48 <= data[i] <= 57:
+            i -= 1
+        if i + 1 == ge:
+            continue
+        gen = int(data[i + 1:ge])
+        if i < 0 or data[i] not in _WS:
+            continue
+        while i >= 0 and data[i] in _WS:
+            i -= 1
+        ne = i + 1
+        while i >= 0 and 48 <= data[i] <= 57:
+            i -= 1
+        if i + 1 == ne:
+            continue
+        out.append((i + 1, int(data[i + 1:ne]), gen, k + 3))
+    return out
 
 class PDFDocument:
 
@@ -427,10 +474,15 @@ class PDFDocument:
                 self.max_obj = max(self.max_obj, onum)
 
     def _parse_objects(self, data):
-        for m in OBJ_RE.finditer(data):
-            num = int(m.group(1))
-            gen = int(m.group(2))
-            body_start = m.end()
+        spans = []
+        starts = []
+
+        for num_start, num, gen, body_start in scan_obj_heads(data):
+            if starts:
+                i = bisect.bisect_right(starts, num_start) - 1
+                if i >= 0 and num_start < spans[i][1]:
+                    continue
+
             end = data.find(b"endobj", body_start)
             if end < 0:
                 end = len(data)
@@ -444,7 +496,11 @@ class PDFDocument:
                 value = self._decrypt_value(num, gen, value)
 
             if sm:
-                raw = self._locate_stream(body, sm, value)
+                raw, abs_start, abs_end = self._locate_stream(
+                    data, body_start + sm.end(), value)
+                if abs_end is not None:
+                    spans.append((abs_start, abs_end))
+                    starts.append(abs_start)
                 if isinstance(value, dict):
                     lazy = (self._decryptor is not None
                             and (num, gen) != self._encrypt_ref
@@ -473,11 +529,11 @@ class PDFDocument:
             self.max_obj = max(self.max_obj, num)
 
     @staticmethod
-    def _locate_stream(body, sm, value):
-        raw_start = sm.end()
-        if body[raw_start:raw_start + 1] == b"\r":
+    def _locate_stream(data, raw_start, value):
+        n = len(data)
+        if raw_start < n and data[raw_start:raw_start + 1] == b"\r":
             raw_start += 1
-        if body[raw_start:raw_start + 1] == b"\n":
+        if raw_start < n and data[raw_start:raw_start + 1] == b"\n":
             raw_start += 1
 
         length = None
@@ -486,16 +542,34 @@ class PDFDocument:
             if isinstance(length, Ref):
                 length = None
 
-        if isinstance(length, int) and length >= 0:
-            return body[raw_start:raw_start + length]
+        if isinstance(length, int) and length >= 0 and raw_start + length <= n:
+            p = raw_start + length
+            e = data.find(b"endstream", max(raw_start, p - 4), min(n, p + 13))
+            if e >= 0:
+                if e >= p:
+                    return data[raw_start:p], raw_start, p
+                return _trim_eol(data[raw_start:e]), raw_start, e
 
-        e = body.find(b"endstream", raw_start)
-        raw = body[raw_start:e] if e >= 0 else body[raw_start:]
-        if raw.endswith(b"\r\n"):
-            raw = raw[:-2]
-        elif raw.endswith(b"\n"):
-            raw = raw[:-1]
-        return raw
+        first_blank = None
+        p = raw_start
+        while True:
+            e = data.find(b"endstream", p)
+            if e < 0:
+                break
+            after = e + 9
+            if after >= n or data[after] in _WS:
+                j = after
+                while j < n and data[j] in _WS:
+                    j += 1
+                if data[j:j + 6] == b"endobj":
+                    return _trim_eol(data[raw_start:e]), raw_start, e
+                if first_blank is None:
+                    first_blank = e
+            p = e + 9
+
+        if first_blank is not None:
+            return _trim_eol(data[raw_start:first_blank]), raw_start, first_blank
+        return data[raw_start:], raw_start, None
 
     @staticmethod
     def _png_parms(value):

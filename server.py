@@ -1073,7 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_within(target, [ASSETS_DIR]):
                     return self.send_error_json(403, "拒绝访问")
                 return self.serve_file(target)
-            return self.send_error_json(404, "未找到该路径")
+            return self.send_error_json(
+                404, "没有这个接口（新加的功能需要重启服务才生效）")
         except BrokenPipeError:
             pass
         except Exception as exc:
@@ -1101,9 +1102,10 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/stamp", "/api/crop",
                          "/api/unlock", "/api/upload",
                          "/api/autosave", "/api/draft", "/api/draft/clear",
-                         "/api/sign"):
+                         "/api/sign", "/api/verify-sig"):
             self._drain_body(length)
-            return self.send_error_json(404, "未找到该路径")
+            return self.send_error_json(
+                404, "没有这个接口（新加的功能需要重启服务才生效）")
         if not self.check_trusted_request(route, "POST"):
             self._drain_body(length)
             return
@@ -1133,6 +1135,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_edits(payload)
         if route == "/api/sign":
             return self._post_sign(payload)
+        if route == "/api/verify-sig":
+            return self._post_verify_sig(payload)
         if route == "/api/autosave":
             return self._post_autosave(payload)
         if route == "/api/draft":
@@ -2182,6 +2186,28 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"ok": True, "path": out_path,
                         "name": os.path.basename(out_path),
                         "pages": result["pages"]})
+
+    def _post_verify_sig(self, payload):
+        import pdfverify
+
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        if not src:
+            return self.send_error_json(400, "缺少 path 参数")
+        try:
+            real = os.path.realpath(src)
+            if not os.path.isfile(real):
+                return self.send_error_json(404, "文件不存在")
+            if not is_allowed(real):
+                return self.send_error_json(403, "该文件不在允许的扫描目录内")
+        except OSError:
+            return self.send_error_json(404, "文件不存在")
+
+        try:
+            report = pdfverify.inspect(real)
+        except Exception as exc:
+            return self.send_error_json(500, f"核对失败: {exc}")
+        report["ok"] = True
+        self.send_json(report)
 
     def _post_sign(self, payload):
         src = urllib.parse.unquote(str(payload.get("path") or ""))

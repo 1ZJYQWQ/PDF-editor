@@ -185,6 +185,10 @@
     <svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M5 16c4-1 6-3 8-6"/><path d="M14.5 4.5l3 3-6 6-3.5.5.5-3.5z"/></svg>
     <span data-i18n="数字签名">数字签名</span>
   </button>
+  <button class="more-item" id="btnVerifySig">
+    <svg viewBox="0 0 24 24"><path d="M12 3.5l7 3v5.4c0 4.3-2.9 7.2-7 8.6-4.1-1.4-7-4.3-7-8.6V6.5z"/><path d="M8.9 12.1l2.2 2.2 4-4.2"/></svg>
+    <span data-i18n="签名核对">签名核对</span>
+  </button>
   <button class="more-item" id="btnEncExportTop">
     <svg viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/><path d="M8 10.5V7.2a4 4 0 0 1 8 0v3.3"/></svg>
     <span data-i18n="加密导出">加密导出</span>
@@ -850,6 +854,29 @@
         <div class="pw-actions">
           <button class="btn" id="signCancel" data-i18n="取消">取消</button>
           <button class="btn primary" id="signGo" data-i18n="签名并保存">签名并保存</button>
+        </div>
+      </div>
+    </div>
+    <div class="confirm-mask" id="verifyMask" hidden>
+      <div class="pw-box verify-box">
+        <div class="pw-head">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3.5l7 3v5.4c0 4.3-2.9 7.2-7 8.6-4.1-1.4-7-4.3-7-8.6V6.5z"/>
+            <path d="M8.9 12.1l2.2 2.2 4-4.2"/>
+          </svg>
+          <span data-i18n="签名核对">签名核对</span>
+        </div>
+        <div class="pw-body vfy-body">
+          <p class="pw-note" data-i18n="只核对内容完整性（摘要与签名值），不判断证书是否受信任 —— 那是阅读器的事。核对的是磁盘上的这份文件，不是当前视图里还没保存的改动。">
+            只核对内容完整性（摘要与签名值），不判断证书是否受信任 —— 那是阅读器的事。核对的是磁盘上的这份文件，不是当前视图里还没保存的改动。
+          </p>
+          <div class="vfy-file" id="verifyFile"></div>
+          <div class="vfy-list" id="verifyBody"></div>
+          <div class="pw-err" id="verifyErr" hidden></div>
+        </div>
+        <div class="pw-actions">
+          <button class="btn" id="verifyClose" data-i18n="关闭">关闭</button>
+          <button class="btn primary" id="verifyAgain" data-i18n="重新核对">重新核对</button>
         </div>
       </div>
     </div>

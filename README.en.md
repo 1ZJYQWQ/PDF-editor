@@ -13,7 +13,7 @@ Encryption really is AES-256 — not a black box painted over, not a page flatte
 [![Runtime deps](https://img.shields.io/badge/runtime%20deps-0-success?style=flat-square)](#)
 [![Offline](https://img.shields.io/badge/network-not%20required-2ea44f?style=flat-square)](#)
 [![Encryption](https://img.shields.io/badge/AES--256-R6-critical?style=flat-square)](#-encryption-is-more-than-a-password)
-[![Tests](https://img.shields.io/badge/tests-30%20suites%20local-brightgreen?style=flat-square)](#-why-trust-it)
+[![Tests](https://img.shields.io/badge/tests-39%20suites%20local-brightgreen?style=flat-square)](#-why-trust-it)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square)](LICENSE)
 
 [![Release](https://img.shields.io/github/v/release/1ZJYQWQ/PDF-editor?include_prereleases&style=flat-square&color=orange&label=release)](https://github.com/1ZJYQWQ/PDF-editor/releases)
@@ -52,7 +52,7 @@ Encryption really is AES-256 — not a black box painted over, not a page flatte
 │  $ python server.py --dir ~/Documents                │
 │                                                      │
 │  ✓  no pip install         ✓  no network             │
-│  ✓  12 modules             ✓  0 third-party deps     │
+│  ✓  19 modules             ✓  0 third-party deps     │
 │                                                      │
 │  ➜  http://127.0.0.1:8000                            │
 └──────────────────────────────────────────────────────┘
@@ -87,7 +87,7 @@ python server.py --dir "path/to/your/pdfs"
 Useful commands:
 
 ```bash
-python run_tests.py        # full test suite (30 suites)
+python run_tests.py        # full test suite (39 suites)
 python check.py            # front-end static checks
 python fontcheck.py x.ttf  # vet a font before swapping it in
 pip install pyinstaller && python -m PyInstaller pdfviewer.spec   # build the exe
@@ -118,7 +118,7 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 ## 🛠️ Capability matrix
 
 <details>
-<summary><b>Expand the full list: read / annotate / edit / tables / redact / encrypt / export</b></summary>
+<summary><b>Expand the full list: read / annotate / edit / tables / forms / redact / encrypt / sign / export</b></summary>
 
 <br>
 
@@ -127,7 +127,7 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 | **Read** | Zoom, paging, single / two-page view, thumbnails, outline, search, bookmarks, invert colors |
 | **Tabs** | Several documents in one window, each keeping its own scroll position, zoom, edit mode and undo stack (`Ctrl+Tab` to cycle, `Ctrl+W` to close) |
 | **Annotate** | Highlight / underline / wavy / strikethrough / note / callout box → written as **native PDF comments**, still editable and deletable in Firefox or Acrobat after export |
-| **Edit** | Shape objects (rectangle / ellipse / line / text / whiteout), insert images and signatures (PNG / JPEG, transparency preserved), page management, replace in place |
+| **Edit** | Shape objects (rectangle / ellipse / line / text / whiteout), insert images and handwritten signature stamps (PNG / JPEG, transparency preserved — **that is a picture, not a digital signature**), page management, replace in place |
 | **In-place text** | Double-click body text to edit. Font metrics measured live on canvas. Chinese **kinsoku** rules (`，。）】》」` hang past the margin, `（【《「` push to the next line) |
 | **Reflow** | Rewrite a paragraph → it re-wraps → whatever no longer fits continues onto the next page, and the content below moves with it |
 | **Tables** | Edit cell by cell (a longer value grows the row and the borders follow), rows detected by ruling lines, insert / delete a row (content moves, borders redrawn) |
@@ -137,6 +137,8 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 | **Page finishing** | Diagonal watermark (tiled or centred; angle, opacity, size and colour), footer page numbers (six positions, start number, skip the first page), and cropping (margins in millimetres; only the visible area changes). All three can be limited to a page range |
 | **Image export** | Re-rendered at 72 / 150 / 200 / 300 DPI to PNG or JPEG, current page or all pages |
 | **Export** | One click (edits and annotations included, never overwrites), page ranges, split into chunks, merge documents |
+| **Digital signature** | Sign with your own X.509 certificate (RSA PKCS#1 v1.5 + SHA-256), optionally fetch a B-T timestamp from a TSA; certificate and key never leave your machine. Ordinary approval signatures that Acrobat and open-source tools accept |
+| **Signature check** | Read the `/Sig` of any PDF (no reliance on markers we wrote, so files signed by others work too): recompute the digest, verify the signature value, parse the timestamp, report the DocMDP P value, check certificate validity |
 
 </details>
 
@@ -188,9 +190,11 @@ flowchart LR
         RED["pdfredact.py<br/>content-stream interpreter"]
         REF["pdfreflow.py<br/>line breaking / pages"]
         FONT["pdffont.py<br/>TTF subsetting"]
+        SIGN["pdfsign.py<br/>CMS / timestamps"]
+        VER["pdfverify.py<br/>read back /Sig"]
     end
     UI <-->|"localhost JSON / binary"| API
-    API --> EDIT & CRYPT & RED & REF & FONT
+    API --> EDIT & CRYPT & RED & REF & FONT & SIGN & VER
     EDIT --> F[("your PDF")]
 ```
 
@@ -208,7 +212,8 @@ An honest list, no varnish:
 |---|---|
 | Scanned documents | Not supported. Redaction can't touch text inside images — that needs OCR |
 | Whole-document reflow | Not supported (tables can be edited cell by cell and rows deleted; reflowing everything needs a real layout engine) |
-| Form fields | Filling (text / checkbox) and creating new fields work; dropdowns, calculated fields and XFA are not supported. A signature can only be pasted as an image — that is a picture, not a verifiable signature field |
+| Form fields | Filling (text / checkbox) and creating new fields work; dropdowns, calculated fields and XFA are not supported |
+| Digital signature | **B-B / B-T only** (approval signature, optional timestamp). No DocMDP permission claims, no long-term validation (LT / LTA), no certificate chain validation — a self-signed certificate still reports "integrity OK", which means the file was not altered, not that the signer is who they claim |
 | Insert images | PNG / JPEG only. CMYK JPEG, 16-bit and interlaced PNGs are rejected with a hint to re-save |
 | Edited paragraphs | Glyphs are substituted with a standard font, so they differ subtly from the surrounding text |
 | Platforms | Packages are Windows-only; the source runs anywhere |
@@ -218,14 +223,14 @@ An honest list, no varnish:
 ## 🧪 Why trust it
 
 ```
-python run_tests.py   →  31 suites, 0 failures
+python run_tests.py   →  39 suites, 0 failures
 python check.py       →  front-end static checks all pass
 ```
 
 > No CI. These numbers come from a local Windows run — that is what the `local`
 > on the badge means: it does not pretend to be an automated green check.
 
-- **Zero third-party dependencies is literal**: all 33 `import`s resolve to the
+- **Zero third-party dependencies is literal**: at runtime everything resolves to the
   standard library or local modules — there is no `requirements.txt` at all
 - **pdf.js is the referee for encryption** — not the code that wrote the file
 - **Redaction has a leak test**: after deleting, it checks that `strings` can no
@@ -247,6 +252,8 @@ pdfredact.py   redaction engine (content-stream interpreter, glyph removal, leak
 pdfreflow.py   paragraph reflow (line breaking, page-local shifting, cross-page continuation)
 pdfbatch.py    batch: find & replace / delete-or-redact by term / range export / split / merge
 pdfannot.py    annotations → native PDF comments
+pdfsign.py     digital signatures (CMS assembly, optional TSA timestamp)
+pdfverify.py   signature verification (parse CMS, recompute digest, verify)
 pdffont.py     TrueType subsetting
 pdfimage.py    image embedding
 pdfnew.py      blank PDF generation

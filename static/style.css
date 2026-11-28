@@ -3739,3 +3739,146 @@ body.dark {
 .sign-file::file-selector-button:hover { background: var(--bg-hover); }
 
 .sign-visible { margin-top: 14px; }
+
+.verify-box { width: min(560px, 94vw); }
+
+.vfy-body {
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-bottom: 6px;
+}
+
+.vfy-file {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 2px 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+.vfy-sig {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--bg-input);
+}
+
+.vfy-sig.bad {
+  border-color: #f0b4ae;
+  background: #fdf3f2;
+}
+
+.vfy-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vfy-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.vfy-field {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.vfy-badge {
+  margin-left: auto;
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.vfy-badge.ok { color: #0f6e56; background: #e1f5ee; }
+.vfy-badge.bad { color: #a32d2d; background: #fcebeb; }
+
+.vfy-badge.dim { color: var(--text-secondary); background: var(--bg-hover); }
+
+.vfy-who {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.vfy-rows {
+  margin-top: 8px;
+  display: grid;
+  gap: 3px;
+}
+
+.vfy-row {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.vfy-k {
+  flex: none;
+  width: 80px;
+  color: var(--text-muted);
+}
+
+.vfy-v {
+  flex: 1;
+  min-width: 0;
+  font-weight: 400;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.vfy-v.ok { color: #0f6e56; }
+.vfy-v.bad { color: #a32d2d; }
+.vfy-v.dim { color: var(--text-muted); }
+
+.vfy-problems {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.vfy-problem {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #a32d2d;
+}
+
+.vfy-problem::before { content: "· "; }
+
+.vfy-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.vfy-notes {
+  padding: 2px 2px 4px;
+}
+
+.vfy-empty {
+  text-align: center;
+  padding: 20px 8px;
+}
+
+.vfy-empty-title {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+body.dark .vfy-sig { background: #1f2430; }
+body.dark .vfy-sig.bad { background: #2a1d1d; border-color: #5c2a2a; }
+body.dark .vfy-badge.ok { color: #7be3c0; background: #14332a; }
+body.dark .vfy-badge.bad { color: #f7b4b4; background: #3a1d1d; }
+body.dark .vfy-v.ok { color: #5dcaa5; }
+body.dark .vfy-v.bad,
+body.dark .vfy-problem { color: #f09595; }

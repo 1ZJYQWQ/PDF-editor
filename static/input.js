@@ -7,7 +7,7 @@ export function isTypingTarget(el) {
   return !!(el.closest && el.closest('[contenteditable="true"], .inline-edit'));
 }
 
-const MODAL_IDS = ['encMask', 'pwMask', 'redactConfirm', 'signMask'];
+const MODAL_IDS = ['encMask', 'pwMask', 'redactConfirm', 'signMask', 'verifyMask'];
 
 export function topModal(doc = document) {
   for (let i = MODAL_IDS.length - 1; i >= 0; i -= 1) {

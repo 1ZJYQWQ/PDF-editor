@@ -157,6 +157,10 @@ def rsa_key_from_pem(text):
                 "这份私钥带口令，而这个工具不会向你索要口令。先用 "
                 "openssl rsa -in 原私钥.pem -out key.pem 去掉口令（会问一次旧口令），"
                 "或者生成时加 -nodes。")
+        if "PRIVATE KEY" in text:
+            raise ValueError(
+                "私钥的 PEM 头在，但内容解不开 —— 文件可能被截断或复制时缺了几行。"
+                "用 openssl rsa -in 这份文件 -check 验一下，或者重新导出一份。")
         raise ValueError("没找到私钥。需要 PEM：BEGIN PRIVATE KEY 或 BEGIN RSA PRIVATE KEY")
 
     items, _ = read_seq(der)
@@ -186,8 +190,12 @@ def cert_from_pem(text):
         raw = text.encode("latin-1", "ignore") if isinstance(text, str) else text
         if raw[:1] == b"\x30":
             blocks = [raw]
-    if not blocks:
-        raise ValueError("没找到证书。需要 PEM（BEGIN CERTIFICATE）或裸 DER")
+        else:
+            if "CERTIFICATE" in raw.decode("latin-1", "ignore"):
+                raise ValueError(
+                    "证书的 PEM 头在，但内容解不开 —— 文件可能被截断或复制时缺了几行。"
+                    "用 openssl x509 -in 这份文件 -noout -subject 验一下。")
+            raise ValueError("没找到证书。需要 PEM（BEGIN CERTIFICATE）或裸 DER")
     der = blocks[0]
 
     items, _ = read_seq(der)
@@ -382,6 +390,7 @@ def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
              certify=False, mdp=1):
     key = rsa_key_from_pem(key_pem)
     cert = cert_from_pem(cert_pem)
+    _check_key_cert(key, cert)
 
     if int(mdp) not in (1, 2, 3):
         raise ValueError("认证签名级别只能是 1 / 2 / 3")
@@ -636,6 +645,26 @@ def _oid_str(body):
             parts.append(val)
             val = 0
     return ".".join(str(x) for x in parts)
+
+def cert_public_key(cert_der):
+    items, _ = read_seq(cert_der)
+    if not items:
+        raise ValueError("证书结构为空")
+    return _spki_n_e(items[0][1])
+
+def _check_key_cert(key, cert):
+    try:
+        n, _e = cert_public_key(cert["der"])
+    except Exception:
+        return
+    if n is None or n == key["n"]:
+        return
+    raise ValueError(
+        "私钥和证书不是一对：证书里的公钥和这把私钥对不上。\n"
+        "用它签出来的文件在任何阅读器里都会显示「签名无效」—— 所以先拦下来。\n"
+        "核对方法（两个指纹应当相同）：\n"
+        "  openssl rsa -in 私钥.pem -pubout | openssl md5\n"
+        "  openssl x509 -in 证书.pem -pubkey -noout | openssl md5")
 
 def _spki_n_e(tbs_body):
     items = split_items(tbs_body)

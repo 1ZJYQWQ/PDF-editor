@@ -13,7 +13,7 @@
 [![Runtime deps](https://img.shields.io/badge/runtime%20deps-0-success?style=flat-square)](#)
 [![Offline](https://img.shields.io/badge/network-not%20required-2ea44f?style=flat-square)](#)
 [![Encryption](https://img.shields.io/badge/AES--256-R6-critical?style=flat-square)](#-加密不只是加个口令)
-[![Tests](https://img.shields.io/badge/tests-31%20suites%20local-brightgreen?style=flat-square)](#-它凭什么值得信任)
+[![Tests](https://img.shields.io/badge/tests-39%20suites%20local-brightgreen?style=flat-square)](#-它凭什么值得信任)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square)](LICENSE)
 
 [![Release](https://img.shields.io/github/v/release/1ZJYQWQ/PDF-editor?include_prereleases&style=flat-square&color=orange&label=release)](https://github.com/1ZJYQWQ/PDF-editor/releases)
@@ -52,7 +52,7 @@
 │  $ python server.py --dir ~/Documents                │
 │                                                      │
 │  ✓  no pip install         ✓  no network             │
-│  ✓  12 modules             ✓  0 third-party deps     │
+│  ✓  19 modules             ✓  0 third-party deps     │
 │                                                      │
 │  ➜  http://127.0.0.1:8000                            │
 └──────────────────────────────────────────────────────┘
@@ -85,7 +85,7 @@ python server.py --dir "你的 PDF 目录"
 常用命令：
 
 ```bash
-python run_tests.py        # 全部测试（31 个套件）
+python run_tests.py        # 全部测试（39 个套件）
 python check.py            # 前端静态自检
 python fontcheck.py x.ttf  # 换字体前体检
 pip install pyinstaller && python -m PyInstaller pdfviewer.spec   # 自己打 exe
@@ -116,7 +116,7 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 ## 🛠️ 能力矩阵
 
 <details>
-<summary><b>展开完整清单：阅读 / 标注 / 编辑 / 表格 / 涂黑 / 加密 / 导出</b></summary>
+<summary><b>展开完整清单：阅读 / 标注 / 编辑 / 表格 / 表单 / 涂黑 / 加密 / 签名 / 导出</b></summary>
 
 <br>
 
@@ -125,16 +125,19 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 | **阅读** | 缩放、翻页、单页 / 双栏、缩略图、目录、搜索、书签、反色 |
 | **多标签** | 一个窗口开多份，各自记住滚动位置、缩放、编辑态与撤销栈（`Ctrl+Tab` 轮换、`Ctrl+W` 关闭） |
 | **标注** | 高亮 / 下划线 / 波浪线 / 删除线 / 便签 / 区域框注 → 写成 **PDF 原生注释**，导出后在 Firefox、Acrobat 里还能改能删 |
-| **编辑** | 图形对象（矩形 / 椭圆 / 直线 / 文字 / 涂白）、插入图片与签名（PNG / JPEG，保留透明）、页面管理、原位替换 |
+| **编辑** | 图形对象（矩形 / 椭圆 / 直线 / 文字 / 涂白）、插入图片与手写签名图章（PNG / JPEG，保留透明，**那是图片不是数字签名**）、页面管理、原位替换 |
 | **原地改字** | 双击正文直接编辑，字体度量按 canvas 实测对齐，中文**避头尾**（`，。）】》」` 悬挂、`（【《「` 推行） |
 | **段落重排** | 改写一段 → 重新折行 → 放不下就续到下一页，下方内容跟着移动 |
 | **表格** | 一格一格改字（改长自动撑高整行，边框跟着走）、按表格线认行、插行 / 删行（下面内容跟着走） |
+| **表单** | 拖框新建文本框 / 复选框，写进真正的 AcroForm；单击选中、双击填，框宽跟着文字走，带说明文字 |
 | **涂黑** | 框选，或给一串关键词全篇处理：**删掉并重排**（后面的字补位）或**涂黑留痕**（版面不动）。零命中直接报错，不静默跳过 |
 | **加密** | 打开加密 PDF（RC4 40/128、AES-128、AES-256 R5/R6）；导出时设口令与权限 |
 | **新建** | 从零生成空白 PDF（A4/A3/A5/Letter/Legal，可横向，1~200 页），建好直接进编辑模式 |
 | **页面加工** | 斜向水印（平铺 / 居中，角度、透明度、字号、颜色可调）、页脚页码（6 个位置、起始页、跳首页）、页面裁剪（四边按毫米收，只改可见区域）；都能限定页码范围，产物另存 |
 | **导出图片** | 按 72 / 150 / 200 / 300 DPI 重新渲染成 PNG / JPEG，当前页或全部页 |
 | **导出** | 一键导出（编辑与批注一并写入，撞名不覆盖）、按页码范围、按份拆分、多份合并 |
+| **数字签名** | 用自己的 X.509 证书签（RSA PKCS#1 v1.5 + SHA-256），可选向 TSA 要 B-T 时间戳；证书与私钥只在本机，不经网络。签出来的普通批准签名，Acrobat / 开源工具都认 |
+| **签名核对** | 读任意 PDF 的 `/Sig`（不依赖本工具写下的标记，别人签的也能读）：重算文件摘要、验签名值、解时间戳、报 DocMDP 的 P 值、查证书有效期 —— 一条签名一张卡，不借 Acrobat 下结论 |
 
 </details>
 
@@ -184,10 +187,14 @@ flowchart LR
         RED["pdfredact.py<br/>内容流解释器"]
         REF["pdfreflow.py<br/>折行 / 跨页"]
         FONT["pdffont.py<br/>TTF 子集化"]
+        SIGN["pdfsign.py<br/>CMS / 时间戳"]
+        VER["pdfverify.py<br/>读回 /Sig 核对"]
     end
     UI <-->|"localhost JSON / 二进制"| API
-    API --> EDIT & CRYPT & RED & REF & FONT
+    API --> EDIT & CRYPT & RED & REF & FONT & SIGN & VER
     EDIT --> F[("你的 PDF")]
+    SIGN --> F
+    VER --> F
 ```
 
 **核心约束：原文件一个字节都不改。** 所有编辑都是"往上盖"的新对象，
@@ -203,7 +210,8 @@ flowchart LR
 |---|---|
 | 扫描件 | 不支持。涂黑对图片里的文字无效，那需要 OCR |
 | 整篇重排 | 不支持（表格能一格一格改、能删行；整篇重排要真正的排版引擎） |
-| 表单域 | 能填（文本框 / 复选框）也能新建字段；下拉框、计算字段、XFA 表单不支持。签名只能贴一张透明 PNG，那不是可验签的签名域 |
+| 表单域 | 能填（文本框 / 复选框）也能新建字段；下拉框、计算字段、XFA 表单不支持 |
+| 数字签名 | 只做 **B-B / B-T**（批准签名 + 可选时间戳）。不做 DocMDP 权限声明，不做长期验证（LT / LTA），不验证书链 —— 自签证书照样显示"完整性通过"，它证明的是"文件没被改"，不是"签名的人真的是他" |
 | 插入图片 | 只收 PNG / JPEG。CMYK 的 JPEG、16 位或隔行扫描的 PNG 会被拒绝并提示转存 |
 | 改过的段落 | 字体替换成标准字体，字形与原上下文有细微差异 |
 | 系统 | 打包只出 Windows；源码可在任意平台跑 |
@@ -213,16 +221,18 @@ flowchart LR
 ## 🧪 它凭什么值得信任
 
 ```
-python run_tests.py   →  31 个套件，0 失败
+python run_tests.py   →  39 个套件，0 失败
 python check.py       →  前端静态自检全过
 ```
 
 > 没有 CI。这些数字是本机（Windows）跑出来的，徽章上写 `local` 就是这个意思——
 > 不冒充自动构建的绿灯。
 
-- **零第三方依赖是真的**：33 个 `import` 全部来自标准库或本地模块，
-  连 `requirements.txt` 都不存在
+- **零第三方依赖是真的**：运行时只用标准库，连 `requirements.txt` 都不存在
+  （`makefont.py` 里的 `fontTools` 是开发期造字体用的，不参与运行）
 - **加密用 pdf.js 当裁判**：不是自己验自己
+- **签名也是双向的**：能签，也能独立把别人的签名拆开核一遍 —— 摘要对不上、
+  签名值验不过、证书坏掉，分别报不同的话，不混成一句"文件被篡改"
 - **涂黑有泄漏面测试**：删完还要检查 `strings` 搜不到原文
 - **check.py 是硬门槛**：DOM id、import/export 匹配、hidden 兜底、
   变量遮蔽翻译函数 —— 一类一类查，不靠人眼
@@ -241,6 +251,8 @@ pdfredact.py   涂黑引擎（内容流解释器 + 整字删除 + 泄漏面清�
 pdfreflow.py   段落重排（折行 + 页内下移 + 跨页续排）
 pdfbatch.py    批量：查找替换 / 按词删除或涂黑 / 范围导出 / 拆分 / 合并
 pdfannot.py    批注 → PDF 原生注释
+pdfsign.py     数字签名（CMS 组装 + 可选 TSA 时间戳）
+pdfverify.py   签名核对（解 CMS / 重算摘要 / 验签名值）
 pdffont.py     TrueType 子集化
 pdfimage.py    图片嵌入
 pdfnew.py      空白 PDF 生成

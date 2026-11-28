@@ -85,9 +85,14 @@ edits/<hash>.json          编辑对象与页面操作
   pdfpara.py          段落模型（按行距与首行缩进聚行、聚段）
   pdffont.py          ★ TrueType 子集化（glyf 重排 + 复合字形重映射）
   pdfannot.py         批注 → PDF 原生注释（/Annots、/QuadPoints、UTF-16BE）
+  pdfsign.py          ★ 数字签名（手写 DER/CMS 组装 + RSA PKCS#1 v1.5 + TSA 时间戳）
+  pdfverify.py        ★ 签名核对（读回 /Sig、重算摘要、验签名值、解 TSTInfo）
+  pdfts.py            RFC 3161 时间戳请求 / 响应解析
+  pdf_form.py         新建 AcroForm 字段（文本框 / 复选框，写进 /AcroForm）
   pdfbatch.py         批量：查找替换 / 按词删除或涂黑 / 范围导出 / 拆分 / 合并
   pdfimage.py         图片嵌入（PNG / JPEG，含 alpha 与色彩空间处理）
   pdfnew.py           新建空白 PDF
+  sidecar.py          批注/编辑的旁挂记录（与 PDF 分离存，导出时才写进去）
 
 前端（原生 ES Module）
   static/core.js      共享状态、els、api()、工具
@@ -96,6 +101,8 @@ edits/<hash>.json          编辑对象与页面操作
   static/edit.js      编辑对象 + 涂黑 + 替换 + 页面管理 + 加密导出
   static/textedit.js  ★ 原地改字：按原始行坐标铺编辑层、实测字体度量
   static/batch.js     批量操作面板
+  static/sign.js      签名对话框（证书/私钥只在本地，经 localhost 交给后端）
+  static/verify.js    签名核对面板（一条签名一张卡，三态判定）
   static/tabs.js      多标签
   static/update.js    检查更新
   static/geom.js      纯几何（可测，无 DOM 依赖）
@@ -110,7 +117,7 @@ edits/<hash>.json          编辑对象与页面操作
 
 ---
 
-## 四个技术高点
+## 五个技术高点
 
 **`pdfredact.py` —— 内容流解释器。** 维护完整图形状态栈
 （`q`/`Q`/`cm`/`Tf`/`Td`/`Tm`/`Tc`/`Tw`/`Tz`/`TL`/`Ts`），算出每个字形在页面上的
@@ -130,6 +137,22 @@ edits/<hash>.json          编辑对象与页面操作
 
 **`pdffont.py` —— 从零写 TTF 子集化。** 重排 `glyf/loca/hmtx`、重写复合字形
 组件索引、组装 sfnt 并算 `checkSumAdjustment`。一般这事要引 fontTools。
+
+**`pdfsign.py` + `pdfverify.py` —— 手写 CMS，然后自己当裁判。** 没有 asn1crypto，
+DER 全部手工拼；`signedAttrs` 必须按 SET OF 重新序列化之后再签（顺序差一个字节，
+签名值就整条作废）。真正的难点在**位置**：
+
+- `/Contents` 是预分配的一段洞，`/ByteRange` 把它整个跳过。所以签名覆盖不到
+  自己 —— 核对时"摘要对不上"至少有正文被改、签名字段被改两种来源，只凭摘要
+  断言"文件被篡改"是错的，要靠签名值是否仍通过来分流。
+- `unsignedAttrs` 在 SignerInfo 里是 `[1] IMPLICIT`（`0xA1`），不是 SET 的
+  `0x31`。按 0x31 找会永远找不到时间戳，而签名本身完全正常。
+- PDF 日期里的 `+08'00'` 是"读数处在哪个时区"，不是"要减 8 小时"。
+
+只做 B-B / B-T（批准签名 + 可选时间戳）。DocMDP 实现过又撤下来了：声明 P=1
+之后，用户再画一条批注，Acrobat 就会把整条签名降级为"有问题" —— 那是把工具
+自己的洁癖强加给用户。面板上也不给"有效 / 无效"的结论，只给事实：覆盖范围、
+摘要是否一致、签名值是否通过、时间戳是谁盖的。信任是阅读器的事。
 
 **`pdfreflow.py` —— 折行 + 避头尾。** 中文禁则与服务端同一套规则：
 `，。、；：？！）】》」` 悬挂（允许超右界一字宽，连排一起悬挂），

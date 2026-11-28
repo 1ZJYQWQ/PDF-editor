@@ -1,4 +1,5 @@
 import time
+import uuid
 
 from pdfedit import Name, Ref
 
@@ -121,6 +122,7 @@ def _annot_dict(doc, sub, rects, color, note, stamp, extra=None):
         "F": 4,
         "C": [round(c, 3) for c in _rgb(color)],
         "T": _pdf_text(AUTHOR),
+        "NM": _pdf_text(extra.get("id") or uuid.uuid4().hex[:16]),
     }
     if stamp:
         d["M"] = stamp

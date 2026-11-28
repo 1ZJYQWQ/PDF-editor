@@ -712,6 +712,9 @@ def sanitize_annotations(items, max_items=5000):
             "color": color,
             "note": str(it.get("note") or "")[:2000],
         }
+        aid = it.get("id")
+        if isinstance(aid, str) and aid.strip():
+            out["id"] = aid.strip()[:64]
         created = it.get("created")
         if isinstance(created, (int, float)) and not isinstance(created, bool):
             if 946684800000 <= created <= (time.time() + 86400) * 1000:
@@ -2260,7 +2263,9 @@ class Handler(BaseHTTPRequestHandler):
                     tsa_arg = bool(tsa_arg)
                 stat = pdfsign.sign_pdf(
                     tmp, out_path, key_pem, cert_text,
-                    page=1, rect=rect, reason=reason[:200], tsa=tsa_arg)
+                    page=1, rect=rect, reason=reason[:200], tsa=tsa_arg,
+                    certify=payload.get("certify") is True,
+                    mdp=payload.get("mdp") or 1)
         except ValueError as exc:
             return self.send_error_json(400, str(exc))
         except Exception as exc:
@@ -2279,6 +2284,8 @@ class Handler(BaseHTTPRequestHandler):
             "cms": stat["cms"],
             "keyBits": stat["keyBits"],
             "signedAt": stat["signedAt"],
+            "certify": stat.get("certify"),
+            "mdp": stat.get("mdp"),
             "timestamp": stat.get("timestamp"),
             "tsWarn": stat.get("tsWarn") or "",
             "dropped": dropped,

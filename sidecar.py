@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import time
 
 SCHEMA_ANNOT = 2
 SCHEMA_EDITS = 1
@@ -79,7 +80,18 @@ def peek_version(path):
         return 1, True
     return version_of(data), True
 
-def _migrate_item(it, idx):
+def _ok_stamp(v):
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and 946684800000 <= v <= (time.time() + 86400) * 1000)
+
+def _updated_ms(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if v <= 0:
+        return None
+    return int(v * 1000) if v < 1e11 else int(v)
+
+def _migrate_item(it, idx, fallback_ms=None):
     if not isinstance(it, dict):
         return None, False
 
@@ -134,6 +146,12 @@ def _migrate_item(it, idx):
     if parts:
         out["parts"] = parts
 
+    c = out.get("created")
+    if not _ok_stamp(c):
+        fb = fallback_ms if _ok_stamp(fallback_ms) else time.time() * 1000
+        out["created"] = int(fb)
+        touched = True
+
     return out, touched
 
 def normalize_items(items):
@@ -161,8 +179,9 @@ def migrate_annotations(data):
     items = []
     touched = 0
     dropped = 0
+    fb = _updated_ms(data.get("updated"))
     for i, it in enumerate(raw_items):
-        ni, t = _migrate_item(it, i)
+        ni, t = _migrate_item(it, i, fb)
         if ni is None:
             dropped += 1
             continue

@@ -310,6 +310,21 @@ def _pdf_date(dt=None):
     return "D:%s%s%02d'%02d'" % (dt.strftime("%Y%m%d%H%M%S"),
                                  sign, minutes // 60, minutes % 60)
 
+def _set_docmdp(doc, sig_ref, level):
+    cat = doc.resolve(doc.root_ref)
+    if not isinstance(cat, dict):
+        raise ValueError("找不到文档目录（Catalog），没法声明认证权限")
+
+    perms = doc.resolve(cat.get("Perms"))
+    if not isinstance(perms, dict):
+        perms = {}
+    if isinstance(doc.resolve(perms.get("DocMDP")), dict):
+        raise ValueError("这份文档已经有一个认证签名，不能再加第二个"
+                         "（要多人会签，请把级别降到 2 或 3）")
+    perms["DocMDP"] = sig_ref
+    cat["Perms"] = perms
+    return int(level)
+
 def _add_sig_field(doc, page_no, rect, field_name, sig_ref):
     import pdf_form
 
@@ -363,9 +378,13 @@ def _resolve_tsa(tsa):
 
 def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
              field_name="Signature1", reason="", name="", location="",
-             contact="", hole=DEFAULT_HOLE, signing_time=None, tsa=None):
+             contact="", hole=DEFAULT_HOLE, signing_time=None, tsa=None,
+             certify=False, mdp=1):
     key = rsa_key_from_pem(key_pem)
     cert = cert_from_pem(cert_pem)
+
+    if int(mdp) not in (1, 2, 3):
+        raise ValueError("认证签名级别只能是 1 / 2 / 3")
 
     try:
         doc = pdfbatch.open_doc(src)
@@ -384,6 +403,17 @@ def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
         "ByteRange": [0, 9999999999, 9999999999, 9999999999],
         "Contents": b"<" + b"0" * (hole * 2) + b">",
     }
+
+    if certify:
+        sig_dict["Reference"] = [{
+            "Type": Name("SigRef"),
+            "TransformMethod": Name("DocMDP"),
+            "TransformParams": {
+                "Type": Name("TransformParams"),
+                "V": Name("1.2"),
+                "P": int(mdp),
+            },
+        }]
     if reason:
         sig_dict["Reason"] = reason
     if name:
@@ -395,6 +425,8 @@ def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
 
     sig_ref = doc.new_obj(sig_dict)
     _add_sig_field(doc, page, rect, field_name, sig_ref)
+    if certify:
+        _set_docmdp(doc, sig_ref, mdp)
 
     tmp = dst + ".unsigned.pdf"
 
@@ -481,6 +513,8 @@ def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
         "serial": cert["serial"],
         "signedAt": t.isoformat(),
         "byteRange": ranges,
+        "certify": bool(certify),
+        "mdp": int(mdp) if certify else 0,
         "timestamp": ({"tsa": ts.get("url"),
                        "time": ts.get("genTimeLocal") or ts.get("genTime"),
                        "timeUtc": ts.get("genTime"),

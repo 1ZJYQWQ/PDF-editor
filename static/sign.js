@@ -20,6 +20,38 @@ export function initSignUI(opts) {
   if (els.signCancel) els.signCancel.addEventListener('click', closeDialog);
   if (els.signGo) els.signGo.addEventListener('click', submit);
 
+  if (els.signP12PwEye && els.signP12Pw) {
+    els.signP12PwEye.addEventListener('click', () => {
+      const show = els.signP12Pw.type === 'password';
+      els.signP12Pw.type = show ? 'text' : 'password';
+      els.signP12PwEye.classList.toggle('on', show);
+      const label = t(show ? '隐藏口令' : '显示口令');
+      els.signP12PwEye.setAttribute('aria-label', label);
+      els.signP12PwEye.setAttribute('title', label);
+
+      els.signP12Pw.focus();
+    });
+  }
+
+  if (els.signKey) {
+    els.signKey.addEventListener('change', async () => {
+      clearError();
+      const f = els.signKey.files && els.signKey.files[0];
+      let p12 = false;
+      if (f) {
+        try {
+          p12 = looksLikeP12(new Uint8Array(await f.arrayBuffer()));
+        } catch (e) { p12 = false; }
+      }
+      if (els.signP12PwWrap) els.signP12PwWrap.hidden = !p12;
+      if (els.signP12PwLabel) els.signP12PwLabel.hidden = !p12;
+
+      if (els.signP12Pw) els.signP12Pw.value = '';
+      if (els.signCert) els.signCert.hidden = p12;
+      if (els.signCertLabel) els.signCertLabel.hidden = p12;
+    });
+  }
+
   mask.addEventListener('mousedown', (e) => {
     if (e.target === mask) closeDialog();
   });
@@ -34,12 +66,24 @@ export function initSignUI(opts) {
 function openDialog() {
   const mask = els.signMask;
   if (!mask) return;
-  if (els.signErr) { els.signErr.hidden = true; els.signErr.textContent = ''; }
+  clearError();
   if (els.signKey) els.signKey.value = '';
-  if (els.signCert) els.signCert.value = '';
+  if (els.signCert) { els.signCert.value = ''; els.signCert.hidden = false; }
+  if (els.signCertLabel) els.signCertLabel.hidden = false;
+  if (els.signP12Pw) { els.signP12Pw.value = ''; els.signP12Pw.type = 'password'; }
+  if (els.signP12PwWrap) els.signP12PwWrap.hidden = true;
+  if (els.signP12PwLabel) els.signP12PwLabel.hidden = true;
+  if (els.signP12PwEye) els.signP12PwEye.classList.remove('on');
   if (els.signReason) els.signReason.value = '';
   if (els.signVisible) els.signVisible.checked = false;
   mask.hidden = false;
+}
+
+function looksLikeP12(buf) {
+  if (!buf || !buf.length) return false;
+  if (buf[0] !== 0x30) return false;
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(buf.slice(0, 24));
+  return !head.includes('BEGIN');
 }
 
 function closeDialog() {
@@ -62,6 +106,12 @@ function showError(msg) {
   els.signErr.hidden = false;
 }
 
+function clearError() {
+  if (!els.signErr) return;
+  els.signErr.hidden = true;
+  els.signErr.textContent = '';
+}
+
 async function readCert(file) {
   const buf = new Uint8Array(await file.arrayBuffer());
   const head = new TextDecoder('utf-8').decode(buf.slice(0, 24));
@@ -77,8 +127,14 @@ async function submit() {
   if (busy) return;
   const keyFile = els.signKey && els.signKey.files && els.signKey.files[0];
   const certFile = els.signCert && els.signCert.files && els.signCert.files[0];
-  if (!keyFile) { showError(t('先选私钥文件（PEM）')); return; }
-  if (!certFile) { showError(t('先选证书文件')); return; }
+  if (!keyFile) { showError(t('先选证书文件（.pfx，或 PEM 私钥）')); return; }
+
+  const raw = new Uint8Array(await keyFile.arrayBuffer());
+  const isP12 = looksLikeP12(raw);
+  if (!isP12 && !certFile) {
+    showError(t('PEM 私钥还要配一个证书文件；手上是 .pfx 的话，只选那一个就够'));
+    return;
+  }
 
   const nR = redactCount ? redactCount() : 0;
   const nP = replaceCount ? replaceCount() : 0;
@@ -91,10 +147,19 @@ async function submit() {
   setBusy(true);
   if (els.signErr) els.signErr.hidden = true;
   try {
-    const key = await keyFile.text();
-    const certPart = await readCert(certFile);
-    const body = Object.assign(payloadProvider ? payloadProvider() : {}, certPart, {
-      key,
+
+    let cred;
+    if (isP12) {
+      let bin = '';
+      for (let i = 0; i < raw.length; i += 1) bin += String.fromCharCode(raw[i]);
+      cred = {
+        p12: btoa(bin),
+        p12Password: (els.signP12Pw && els.signP12Pw.value) || '',
+      };
+    } else {
+      cred = Object.assign({ key: await keyFile.text() }, await readCert(certFile));
+    }
+    const body = Object.assign(payloadProvider ? payloadProvider() : {}, cred, {
       reason: (els.signReason && els.signReason.value.trim()) || '',
       visible: !!(els.signVisible && els.signVisible.checked),
 

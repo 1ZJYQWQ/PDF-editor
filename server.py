@@ -2222,19 +2222,36 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self.send_error_json(404, "源文件不存在")
 
-        key_pem = payload.get("key")
-        if not isinstance(key_pem, str) or "BEGIN" not in key_pem:
-            return self.send_error_json(400, "缺少私钥（PEM）")
-        cert_pem = payload.get("cert")
-        if isinstance(cert_pem, str) and "BEGIN CERTIFICATE" in cert_pem:
-            cert_text = cert_pem
-        elif isinstance(payload.get("certDer"), str):
+        key_obj = cert_obj = None
+        chain = None
+        p12_b64 = payload.get("p12")
+        if isinstance(p12_b64, str) and p12_b64:
             try:
-                cert_text = base64.b64decode(payload.get("certDer"))
+                raw = base64.b64decode(p12_b64)
             except Exception:
-                return self.send_error_json(400, "证书不是合法的 base64")
+                return self.send_error_json(400, "PKCS#12 内容不是合法的 base64")
+            try:
+                import pdfp12
+
+                cred = pdfp12.load(raw, str(payload.get("p12Password") or ""))
+            except ValueError as exc:
+                return self.send_error_json(400, str(exc))
+            key_obj, cert_obj, chain = cred["key"], cred["cert"], cred["chain"]
+            key_pem = cert_text = None
         else:
-            return self.send_error_json(400, "缺少证书（PEM 或 DER）")
+            key_pem = payload.get("key")
+            if not isinstance(key_pem, str) or "BEGIN" not in key_pem:
+                return self.send_error_json(400, "缺少私钥（PEM 或 PKCS#12）")
+            cert_pem = payload.get("cert")
+            if isinstance(cert_pem, str) and "BEGIN CERTIFICATE" in cert_pem:
+                cert_text = cert_pem
+            elif isinstance(payload.get("certDer"), str):
+                try:
+                    cert_text = base64.b64decode(payload.get("certDer"))
+                except Exception:
+                    return self.send_error_json(400, "证书不是合法的 base64")
+            else:
+                return self.send_error_json(400, "缺少证书（PEM 或 DER）")
 
         pages, objects, dropped = sanitize_edits(
             payload.get("pages"), payload.get("objects"))
@@ -2291,7 +2308,8 @@ class Handler(BaseHTTPRequestHandler):
                     tmp, out_path, key_pem, cert_text,
                     page=1, rect=rect, reason=reason[:200], tsa=tsa_arg,
                     certify=payload.get("certify") is True,
-                    mdp=payload.get("mdp") or 1)
+                    mdp=payload.get("mdp") or 1,
+                    key_obj=key_obj, cert_obj=cert_obj, chain=chain)
         except ValueError as exc:
             return self.send_error_json(400, str(exc))
         except Exception as exc:

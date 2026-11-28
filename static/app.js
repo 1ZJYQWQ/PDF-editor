@@ -4216,6 +4216,7 @@ function cacheAllEls() {
     'btnPrevHit', 'btnNextHit', 'searchSep', 'fileGroup', 'btnExportTop',
     'btnMore', 'morePop',
     'btnSign', 'signMask', 'signKey', 'signCert', 'signReason',
+    'signP12Pw', 'signP12PwLabel', 'signP12PwWrap', 'signP12PwEye', 'signCertLabel',
     'signVisible', 'signTsa', 'signErr', 'signCancel', 'signGo',
     'btnVerifySig', 'verifyMask', 'verifyFile', 'verifyBody', 'verifyErr',
     'verifyClose', 'verifyAgain',

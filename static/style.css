@@ -3503,10 +3503,64 @@ body.dark .inline-edit {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
+.pw-eye-wrap { position: relative; }
+
+.pw-has-eye { padding-right: 40px; }
+
+.pw-eye {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pw-eye:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+.pw-eye:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.pw-eye svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.pw-eye .eye-slash { display: none; }
+.pw-eye.on .eye-slash { display: inline; }
+.pw-eye.on .eye-open { display: none; }
+
 .pw-err {
-  margin-top: 6px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border-left: 3px solid #d9534f;
+  background: #fdf2f2;
   font-size: 12px;
-  color: #b91c1c;
+  line-height: 1.6;
+  color: #a32d2d;
+  white-space: pre-wrap;
+}
+
+body.dark .pw-err {
+  background: #2a1d1d;
+  border-left-color: #8a3a3a;
+  color: #f0a5a5;
 }
 
 .pw-note {

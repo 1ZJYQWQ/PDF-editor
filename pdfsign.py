@@ -163,6 +163,9 @@ def rsa_key_from_pem(text):
                 "用 openssl rsa -in 这份文件 -check 验一下，或者重新导出一份。")
         raise ValueError("没找到私钥。需要 PEM：BEGIN PRIVATE KEY 或 BEGIN RSA PRIVATE KEY")
 
+    return rsa_from_der(der)
+
+def rsa_from_der(der):
     items, _ = read_seq(der)
     if len(items) >= 3 and items[1][0] == 0x30:
         inner = items[2][1]
@@ -196,14 +199,16 @@ def cert_from_pem(text):
                     "证书的 PEM 头在，但内容解不开 —— 文件可能被截断或复制时缺了几行。"
                     "用 openssl x509 -in 这份文件 -noout -subject 验一下。")
             raise ValueError("没找到证书。需要 PEM（BEGIN CERTIFICATE）或裸 DER")
-    der = blocks[0]
+    return cert_from_der(blocks[0])
 
+def cert_from_der(der):
     items, _ = read_seq(der)
     if not items:
         raise ValueError("证书结构为空")
     if items[0][0] != 0x30:
         raise ValueError("证书里没有 tbsCertificate")
-    tbs_items = split_items(items[0][1])
+    tbs_body = items[0][1]
+    tbs_items = split_items(tbs_body)
 
     i = 0
     if tbs_items and tbs_items[0][0] == 0xA0:
@@ -220,11 +225,19 @@ def cert_from_pem(text):
     if i < len(tbs_items) and tbs_items[i][0] in (0x30, 0x31):
         subject_raw = _tlv(tbs_items[i][0], tbs_items[i][1])
 
+    n = e = 0
+    try:
+        n, e = _spki_n_e(tbs_body)
+    except Exception:
+        pass
+
     return {
         "der": der,
         "issuer": issuer_raw,
         "subject_raw": subject_raw,
         "serial": serial,
+        "n": n,
+        "e": e,
     }
 
 def _emsa_pkcs1_v15(digest, k):
@@ -265,7 +278,8 @@ def _ess_cert_v2(cert):
     ess = der_seq(der_octets(cert_hash), issuer_serial)
     return der_seq(der_seq(ess))
 
-def build_cms(data_digest, key, cert, *, signing_time=None, ts_fetch=None):
+def build_cms(data_digest, key, cert, *, signing_time=None, ts_fetch=None,
+              extra_certs=None):
     attrs = [
         _attr(OID_ATTR_CONTENT_TYPE, der_oid(OID_DATA)),
         _attr(OID_ATTR_MESSAGE_DIGEST, der_octets(data_digest)),
@@ -304,7 +318,7 @@ def build_cms(data_digest, key, cert, *, signing_time=None, ts_fetch=None):
         der_int(1),
         der_set(_algid(OID_SHA256)),
         der_seq(der_oid(OID_DATA)),
-        _tlv(0xA0, cert["der"]),
+        _tlv(0xA0, cert["der"] + b"".join(c["der"] for c in (extra_certs or []))),
         der_set(signer_info),
     )
     return der_seq(der_oid(OID_SIGNED_DATA), _tlv(0xA0, signed_data)), ts_info
@@ -387,9 +401,9 @@ def _resolve_tsa(tsa):
 def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
              field_name="Signature1", reason="", name="", location="",
              contact="", hole=DEFAULT_HOLE, signing_time=None, tsa=None,
-             certify=False, mdp=1):
-    key = rsa_key_from_pem(key_pem)
-    cert = cert_from_pem(cert_pem)
+             certify=False, mdp=1, chain=None, key_obj=None, cert_obj=None):
+    key = key_obj or rsa_key_from_pem(key_pem)
+    cert = cert_obj or cert_from_pem(cert_pem)
     _check_key_cert(key, cert)
 
     if int(mdp) not in (1, 2, 3):
@@ -490,7 +504,8 @@ def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
         data, ranges, lt, gt = render(hs)
         digest = hashlib.sha256(bytes(data[:lt]) + bytes(data[gt + 1:])).digest()
         cms, ts = build_cms(digest, key, cert, signing_time=t,
-                            ts_fetch=_ts if fetch else None)
+                            ts_fetch=_ts if fetch else None,
+                            extra_certs=chain)
         if len(cms) * 2 <= hs * 2:
             used = hs
             break

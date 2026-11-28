@@ -867,4 +867,13 @@ export default {
   'P=2 · 允许填表单、继续签名': 'P=2 · Form filling and further signatures allowed',
   'P=3 · 允许填表与批注': 'P=3 · Form filling and annotations allowed',
   'P={n}': 'P={n}',
+  '证书文件（.pfx / .p12，或 PEM 私钥）': 'Certificate file (.pfx / .p12, or PEM private key)',
+  '选择 .pfx，或 PEM 私钥': 'Choose a .pfx, or a PEM private key',
+  '证书口令': 'Certificate password',
+  '这个 .pfx 的口令': 'Password for this .pfx',
+  '证书（PEM / DER；用 .pfx 时留空）': 'Certificate (PEM / DER; leave empty when using .pfx)',
+  '先选证书文件（.pfx，或 PEM 私钥）': 'Choose a certificate file first (.pfx, or PEM private key)',
+  'PEM 私钥还要配一个证书文件；手上是 .pfx 的话，只选那一个就够': 'A PEM private key needs a certificate file too; if you have a .pfx, that one file is enough',
+  '显示口令': 'Show password',
+  '隐藏口令': 'Hide password',
 };

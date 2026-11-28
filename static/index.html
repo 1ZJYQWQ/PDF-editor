@@ -832,10 +832,25 @@
           <p class="pw-note" data-i18n="签完就是定稿：签名覆盖这时文件里的全部字节，之后任何改动都会让它失效。产物另存为新文件，原文件不动。">
             签完就是定稿：签名覆盖这时文件里的全部字节，之后任何改动都会让它失效。产物另存为新文件，原文件不动。
           </p>
-          <label class="pw-label enc-gap" data-i18n="私钥（PEM）">私钥（PEM）</label>
+          <label class="pw-label enc-gap" data-i18n="证书文件（.pfx / .p12，或 PEM 私钥）">证书文件（.pfx / .p12，或 PEM 私钥）</label>
           <input class="pw-input sign-file" id="signKey" type="file"
-                 accept=".pem,.key,.txt" data-i18n-ph="选择私钥文件" placeholder="选择私钥文件">
-          <label class="pw-label enc-gap" data-i18n="证书（PEM / DER）">证书（PEM / DER）</label>
+                 accept=".pfx,.p12,.pem,.key,.txt" data-i18n-ph="选择 .pfx，或 PEM 私钥" placeholder="选择 .pfx，或 PEM 私钥">
+          <label class="pw-label enc-gap" id="signP12PwLabel" hidden data-i18n="证书口令">证书口令</label>
+          <div class="pw-eye-wrap" id="signP12PwWrap" hidden>
+            <input class="pw-input pw-has-eye" id="signP12Pw" type="password"
+                   autocomplete="off" spellcheck="false"
+                   data-i18n-ph="这个 .pfx 的口令" placeholder="这个 .pfx 的口令">
+            <button type="button" class="pw-eye" id="signP12PwEye"
+                    aria-label="显示口令" data-i18n-aria="显示口令"
+                    data-i18n-title="显示口令" title="显示口令">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="eye-open" d="M2 12s3.7-6.2 10-6.2S22 12 22 12s-3.7 6.2-10 6.2S2 12 2 12z"/>
+                <circle class="eye-open" cx="12" cy="12" r="2.7"/>
+                <path class="eye-slash" d="M4.5 4.5l15 15"/>
+              </svg>
+            </button>
+          </div>
+          <label class="pw-label enc-gap" id="signCertLabel" data-i18n="证书（PEM / DER；用 .pfx 时留空）">证书（PEM / DER；用 .pfx 时留空）</label>
           <input class="pw-input sign-file" id="signCert" type="file"
                  accept=".pem,.crt,.cer,.der" data-i18n-ph="选择证书文件" placeholder="选择证书文件">
           <label class="pw-label enc-gap" data-i18n="签名理由（可选）">签名理由（可选）</label>

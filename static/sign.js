@@ -75,7 +75,8 @@ function openDialog() {
   if (els.signP12PwLabel) els.signP12PwLabel.hidden = true;
   if (els.signP12PwEye) els.signP12PwEye.classList.remove('on');
   if (els.signReason) els.signReason.value = '';
-  if (els.signVisible) els.signVisible.checked = false;
+
+  if (els.signVisible) els.signVisible.checked = true;
   mask.hidden = false;
 }
 
@@ -163,6 +164,12 @@ async function submit() {
       reason: (els.signReason && els.signReason.value.trim()) || '',
       visible: !!(els.signVisible && els.signVisible.checked),
 
+      appearanceLabels: {
+        signer: t('签名者'),
+        time: t('时间'),
+        reason: t('原因'),
+      },
+
       tsa: !els.signTsa || els.signTsa.checked,
       name: state.fileName,
     });
@@ -180,12 +187,13 @@ async function submit() {
     const tsInfo = r.timestamp;
     toast(t('已签名：{name}', { name: r.name })
       + (tsInfo && tsInfo.time ? t('（时间戳 {time}）', { time: tsInfo.time }) : '')
-      + (r.tsWarn ? t('（时间戳没拿到，签名仍然有效）') : ''), 5200);
+      + (r.tsWarn ? t('（时间戳没拿到，签名仍然有效）') : ''), 5200,
+      r.tsWarn ? 'warn' : 'ok');
 
     if (r.path) {
 
       api('/api/open?path=' + encodeURIComponent(r.path)).catch(() => {
-        toast(t('文件已保存到：{path}', { path: r.path }), 8000);
+        toast(t('文件已保存到：{path}', { path: r.path }), 8000, 'warn');
       });
     }
   } catch (e) {

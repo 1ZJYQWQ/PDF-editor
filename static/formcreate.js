@@ -18,7 +18,11 @@ let active = false;
 let drag = null;
 let created = [];
 let seq = 0;
-let cfg = { type: 'text', multiline: false, label: '' };
+let cfg = {
+  type: 'text', multiline: false, label: '',
+
+  options: ['选项 1', '选项 2'],
+};
 let hooks = {
   exitEditMode: () => {},
   existingNames: () => [],
@@ -101,16 +105,19 @@ function withLabel(pno, rect, type, label) {
   const [x0, y0, x1, y1] = rect;
   const h = y1 - y0;
   const size = labelSize(h);
-  const lw = measureLabel(label, size);
+
+  const hasLabel = type === 'check' || type === 'choice';
+  const lw = hasLabel ? measureLabel(label, size) : 0;
 
   const box = type === 'check' ? Math.min(h, x1 - x0) : 0;
   let nx1 = x1;
 
   if (type === 'check') {
     nx1 = x0 + box + (lw ? LABEL_GAP + lw + LABEL_PAD : 0);
-  } else if (lw) {
-    const inputW = Math.max(MIN_INPUT_W, x1 - x0);
-    nx1 = x0 + LABEL_PAD + lw + LABEL_GAP + inputW;
+  } else if (type === 'choice') {
+
+    const head = lw ? LABEL_PAD + lw + LABEL_GAP : LABEL_PAD;
+    nx1 = Math.max(nx1, x0 + head + 64);
   }
 
   nx1 = Math.max(nx1, x0 + MIN_FIELD_PT);
@@ -124,7 +131,8 @@ function withLabel(pno, rect, type, label) {
     size,
 
     boxFrac: type === 'check' && total > 0 ? box / total : 0,
-    labelFrac: (!type || type !== 'check') && total > 0
+
+    labelFrac: total > 0
       ? (lw ? (LABEL_PAD + lw + LABEL_GAP) / total : 0) : 0,
   };
 }
@@ -218,9 +226,14 @@ function onUp() {
 
 function addField(pno, rawRect) {
   seq += 1;
-  const type = cfg.type === 'check' ? 'check' : 'text';
-  const name = uniqueName((type === 'check' ? 'check' : 'text') + seq);
-  const g = withLabel(pno, rawRect, type, cfg.label);
+  const type = (cfg.type === 'check' || cfg.type === 'choice')
+    ? cfg.type : 'text';
+  const prefix = type === 'check' ? 'check' : (type === 'choice' ? 'choice' : 'text');
+  const name = uniqueName(prefix + seq);
+  const label = type === 'text' ? '' : cfg.label;
+  const g = withLabel(pno, rawRect, type, label);
+
+  const opts = type === 'choice' ? (cfg.options || []).slice() : [];
   created.push({
     page: pno,
 
@@ -235,6 +248,7 @@ function addField(pno, rawRect) {
     size: g.size,
     boxFrac: g.boxFrac,
     labelFrac: g.labelFrac,
+    options: opts,
   });
   pushUndo({ kind: 'place', name, page: pno });
   repaint(pno);
@@ -245,7 +259,9 @@ function addField(pno, rawRect) {
 
   toast(g.label
     ? t('已放置第 {n} 个框，带说明文字「{label}」', { n: created.length, label: g.label })
-    : t('已放置第 {n} 个框。点右侧箭头可以给它加说明文字', { n: created.length }), 2600);
+    : (type === 'check'
+      ? t('已放置第 {n} 个复选框。点右侧箭头可以给它加说明文字', { n: created.length })
+      : t('已放置第 {n} 个文本框，双击就能填', { n: created.length })), 2600);
 }
 
 function repaint(pno) {
@@ -270,11 +286,14 @@ function findCreated(name) {
 export function applyLabel(text) {
   const val = String(text == null ? '' : text);
 
+  const f = findCreated(selectedName);
+
+  if (f && f.type !== 'check') return false;
+
   cfg.label = val;
 
   updateHint();
 
-  const f = findCreated(selectedName);
   if (!f) return false;
 
   const g = withLabel(f.page, f.baseRect, f.type, val);
@@ -391,34 +410,74 @@ function placeFieldBar(cell) {
   bar.style.top = top + 'px';
 }
 
+let barPendingName = '';
+
 function showFieldBar(name) {
+  cancelBarHide();
   const bar = $('fieldBar');
+  if (!bar) return;
   const cell = findCell(name);
-  if (!bar || !cell) { hideFieldBar(); return; }
+  if (!cell) {
+    bar.hidden = true;
+    barPendingName = name;
+    return;
+  }
+  barPendingName = '';
   const f = findCreated(name);
+
+  const nameEl = $('fbName');
+  if (nameEl) {
+    nameEl.textContent = f
+      ? (f.type === 'check' ? t('复选框') : t('文本框'))
+      : t('原文件字段');
+  }
   const inp = $('fbLabel');
   if (inp) {
-    inp.value = f ? (f.label || '') : '';
-    inp.disabled = !f;
-    inp.placeholder = f ? t('说明文字') : t('原文件字段');
-    inp.title = f
-      ? t('框左边的文字；改一个字，框的宽度就跟着重算')
-      : t('这个字段来自原 PDF，旁边那行字是页面内容，不是字段属性');
+    const isCheck = !!(f && f.type === 'check');
+
+    inp.value = isCheck ? (f.label || '') : '';
+    inp.disabled = !isCheck;
+    inp.placeholder = !f
+      ? t('原文件字段')
+      : (isCheck ? t('说明文字（可留空）') : t('文本框不需要说明文字'));
+    inp.title = !f
+      ? t('这个字段来自原 PDF，旁边那行字是页面内容，不是字段属性')
+      : (isCheck
+        ? t('框左边的文字；改一个字，框的宽度就跟着重算')
+        : t('文本框本身就是输入区，不需要额外的说明文字'));
   }
   bar.hidden = false;
   placeFieldBar(cell);
 }
 
 function hideFieldBar() {
+  cancelBarHide();
+  barPendingName = '';
   const bar = $('fieldBar');
   if (bar) bar.hidden = true;
+}
+
+let barHideTimer = 0;
+
+function cancelBarHide() {
+  if (barHideTimer) { clearTimeout(barHideTimer); barHideTimer = 0; }
 }
 
 export function repositionFieldBar() {
   if (!selectedName) return;
   const cell = findCell(selectedName);
-  if (cell) placeFieldBar(cell);
-  else hideFieldBar();
+  if (cell) {
+    cancelBarHide();
+    placeFieldBar(cell);
+    return;
+  }
+
+  cancelBarHide();
+  barHideTimer = setTimeout(() => {
+    barHideTimer = 0;
+    if (!selectedName) return;
+    if (!findCell(selectedName)) hideFieldBar();
+  }, 600);
 }
 
 export function onFieldSelectMouseDown(e) {
@@ -487,6 +546,8 @@ export function deleteSelectedField() {
   if (at >= 0) {
     const f = created[at];
     created.splice(at, 1);
+
+    removedPdf.add(name);
     pushUndo({ kind: 'created', field: f, index: at });
     selectedName = null;
     selectedPage = 0;
@@ -544,6 +605,8 @@ export function undoFormAction() {
 
     const at = Math.max(0, Math.min(act.index, created.length));
     created.splice(at, 0, act.field);
+
+    removedPdf.delete(act.field.name);
     repaint(act.field.page);
   } else if (act.kind === 'pdf') {
 
@@ -557,6 +620,8 @@ export function undoFormAction() {
     selectedName = null;
     selectedPage = 0;
   }
+
+  if (!selectedName) hideFieldBar();
   paintSelection();
   updateHint();
   hooks.onChange();
@@ -589,8 +654,10 @@ export function getCreatedFields() {
     name: f.name,
     value: f.value,
     multiline: !!f.multiline,
-    label: f.label || '',
-    labelW: f.labelW || 0,
+
+    label: f.type === 'text' ? '' : (f.label || ''),
+    labelW: f.type === 'text' ? 0 : (f.labelW || 0),
+    options: f.type === 'choice' ? (f.options || []).slice() : [],
   }));
 }
 
@@ -599,17 +666,22 @@ export function createdForPage(pno) {
     .filter(f => f.page === pno)
     .map(f => ({
       subtype: 'Widget',
-      fieldType: f.type === 'check' ? 'Btn' : 'Tx',
+      fieldType: f.type === 'check' ? 'Btn'
+        : (f.type === 'choice' ? 'Ch' : 'Tx'),
       fieldName: f.name,
       fieldValue: f.type === 'check' ? (f.value ? 'Yes' : 'Off')
         : (f.value || ''),
       fieldFlags: f.multiline ? (1 << 12) : 0,
       checkBox: f.type === 'check',
       exportValue: 'Yes',
+
+      options: f.type === 'choice'
+        ? (f.options || []).map(o => ({ exportValue: o, displayValue: o }))
+        : undefined,
       readOnly: false,
       rect: f.rect.slice(),
 
-      __label: f.label || '',
+      __label: f.type === 'text' ? '' : (f.label || ''),
       __labelSize: f.size || 0,
       __boxFrac: f.boxFrac || 0,
       __labelFrac: f.labelFrac || 0,
@@ -656,16 +728,35 @@ function updateHint() {
   if (!el) return;
   const lab = (cfg.label || '').trim();
 
+  const isCheck = cfg.type === 'check';
+  const isChoice = cfg.type === 'choice';
+  const hasLabel = isCheck || isChoice;
+
   if (active) {
-    el.textContent = lab
-      ? t('拖一个框：右边会跟上「{label}」', { label: lab })
-      : t('在页面上拖一个框，拖完自动退出');
-  } else if (lab) {
+    if (isCheck) {
+      el.textContent = lab
+        ? t('拖一个框：右边会跟上「{label}」', { label: lab })
+        : t('在页面上拖一个框，旁边会自动跟一行说明文字');
+    } else if (isChoice) {
+      const n = (cfg.options || []).length;
+      if (!n) el.textContent = t('先在下面写好选项，再拖框');
+      else el.textContent = lab
+        ? t('拖一个框：{n} 个选项可选，右边跟上「{label}」',
+            { n, label: lab })
+        : t('拖一个框：{n} 个选项可选', { n });
+    } else {
+      el.textContent = t('在页面上拖一个框，拖完自动退出');
+    }
+  } else if (hasLabel && lab) {
     el.textContent = t('下一个框会带「{label}」，拖一个试试', { label: lab });
   } else if (created.length) {
     el.textContent = t('已放置 {n} 个可填写框，再点按钮继续加', { n: created.length });
   } else {
-    el.textContent = t('拖一个框＝留一个空位；写「说明文字」后框会跟着文字变长');
+    el.textContent = isCheck
+      ? t('拖一个框＝一个小方块；写「说明文字」后旁边会跟一行字')
+      : (isChoice
+        ? t('拖一个框＝一个下拉菜单，选项在下面填，每行一个')
+        : t('拖一个框＝留一个空位，双击就能填字'));
   }
 }
 
@@ -675,6 +766,16 @@ function syncControls() {
     $('fieldMulti').checked = !!cfg.multiline;
 
     $('fieldMulti').disabled = cfg.type !== 'text';
+  }
+
+  const row = $('fieldLabelRow');
+  if (row) row.hidden = !(cfg.type === 'check' || cfg.type === 'choice');
+
+  const optRow = $('fieldOptionsRow');
+  if (optRow) optRow.hidden = cfg.type !== 'choice';
+  if ($('fieldOptions')) {
+    const want = (cfg.options || []).join('\n');
+    if ($('fieldOptions').value !== want) $('fieldOptions').value = want;
   }
   const lab = $('fieldLabel');
   if (lab) {
@@ -755,7 +856,10 @@ export function initFormCreate(h) {
   }, true);
 
   document.addEventListener('pdf:form-layer-painted', () => {
-    if (selectedName) repositionFieldBar();
+    if (!selectedName) return;
+
+    if (barPendingName === selectedName) showFieldBar(selectedName);
+    else repositionFieldBar();
   });
 
   main.addEventListener('click', (e) => {
@@ -772,13 +876,22 @@ export function initFormCreate(h) {
 
   if ($('fieldType')) {
     $('fieldType').addEventListener('change', () => {
-      cfg.type = $('fieldType').value === 'check' ? 'check' : 'text';
+      const v = $('fieldType').value;
+      cfg.type = (v === 'check' || v === 'choice') ? v : 'text';
       syncControls();
+      updateHint();
     });
   }
   if ($('fieldMulti')) {
     $('fieldMulti').addEventListener('change', () => {
       cfg.multiline = !!$('fieldMulti').checked;
+    });
+  }
+  if ($('fieldOptions')) {
+
+    $('fieldOptions').addEventListener('input', () => {
+      cfg.options = $('fieldOptions').value
+        .split('\n').map(x => x.trim()).filter(Boolean);
     });
   }
   if ($('fieldLabel')) {

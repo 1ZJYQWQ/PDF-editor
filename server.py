@@ -291,7 +291,8 @@ TAG_LABEL = {
     "box": "区域",
 }
 
-EDITABLE_KINDS = {"whiteout", "text", "rect", "ellipse", "line", "image"}
+EDITABLE_KINDS = {"whiteout", "text", "rect", "ellipse", "line", "image",
+                  "object"}
 
 _OBJ_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
@@ -576,6 +577,60 @@ def sanitize_edits(pages, objects):
                 continue
             out["img"] = name
 
+        if kind == "object":
+            act = str(obj.get("action") or "delete").lower()
+            if act not in ("delete", "move", "replace"):
+                dropped += 1
+                continue
+            out["action"] = act
+            idx = obj.get("index")
+            if idx is not None:
+                try:
+                    iv = int(idx)
+                except (TypeError, ValueError):
+                    dropped += 1
+                    continue
+                if iv < 0:
+                    dropped += 1
+                    continue
+                out["index"] = iv
+            if act == "delete":
+                dl = obj.get("indices")
+                if isinstance(dl, list) and dl:
+                    vals = []
+                    for v in dl[:500]:
+                        try:
+                            iv = int(v)
+                        except (TypeError, ValueError):
+                            dropped += 1
+                            continue
+                        if iv >= 0:
+                            vals.append(iv)
+                        else:
+                            dropped += 1
+                    if vals:
+                        out["indices"] = vals
+                if "index" not in out and "indices" not in out:
+                    dropped += 1
+                    continue
+            elif act == "move":
+                if "index" not in out:
+                    dropped += 1
+                    continue
+                out["dx"] = min(max(_safe_float(obj.get("dx"), 0.0), -3000.0),
+                                3000.0)
+                out["dy"] = min(max(_safe_float(obj.get("dy"), 0.0), -3000.0),
+                                3000.0)
+            else:
+                if "index" not in out:
+                    dropped += 1
+                    continue
+                name = str(obj.get("img") or "")
+                if not pdfedit.IMG_NAME.match(name):
+                    dropped += 1
+                    continue
+                out["img"] = name
+
         out["color"] = _safe_color(obj.get("color"))
         clean_objs.append(out)
 
@@ -616,7 +671,7 @@ def sanitize_create_fields(raw, max_fields=200):
         if any(v != v or v in (float("inf"), float("-inf")) for v in vals):
             continue
         kind = str(it.get("type") or "text")
-        if kind not in ("text", "check"):
+        if kind not in ("text", "check", "choice"):
             continue
         try:
             page = int(it.get("page") or 1)
@@ -636,6 +691,16 @@ def sanitize_create_fields(raw, max_fields=200):
             label_w = 0.0
         if label_w != label_w or label_w in (float("inf"), float("-inf")):
             label_w = 0.0
+        options = []
+        if kind == "choice":
+            raw_opts = it.get("options")
+            if isinstance(raw_opts, (list, tuple)):
+                for o in raw_opts[:50]:
+                    if not isinstance(o, str):
+                        continue
+                    o = o.strip()[:120]
+                    if o and o not in options:
+                        options.append(o)
         out.append({
             "page": page,
             "rect": [round(v, 2) for v in vals],
@@ -645,6 +710,7 @@ def sanitize_create_fields(raw, max_fields=200):
             "multiline": bool(it.get("multiline")),
             "label": label,
             "labelW": round(max(0.0, label_w), 2),
+            "options": options,
         })
     return out
 
@@ -946,8 +1012,10 @@ class Handler(BaseHTTPRequestHandler):
 
             ctype = (self.headers.get("Content-Type") or "")
             ctype = ctype.split(";")[0].strip().lower()
-            if route in ("/api/print", "/api/upload"):
-                ok = ctype in ("", "application/pdf", "application/octet-stream")
+            if route in ("/api/print", "/api/upload", "/api/import-docx"):
+                ok = ctype in ("", "application/pdf", "application/octet-stream",
+                               "application/vnd.openxmlformats-officedocument"
+                               ".wordprocessingml.document")
             else:
                 ok = ctype == "application/json"
             if not ok:
@@ -1059,6 +1127,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_pdfinfo(query)
             if route == "/api/paragraphs":
                 return self.api_paragraphs(query)
+            if route == "/api/objects":
+                return self.api_objects(query)
             if route == "/api/image":
                 return self.api_image(query)
             if route.startswith("/static/"):
@@ -1098,11 +1168,12 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/find", "/api/replace_all", "/api/redact_terms",
                          "/api/table/drop_row", "/api/table/insert_row",
                          "/api/new", "/api/allow", "/api/image",
-                         "/api/split", "/api/merge", "/api/print",
+                         "/api/split", "/api/merge", "/api/replace_page",
+                         "/api/print", "/api/docx",
                          "/api/stamp", "/api/crop",
-                         "/api/unlock", "/api/upload",
+                         "/api/unlock", "/api/upload", "/api/import-docx",
                          "/api/autosave", "/api/draft", "/api/draft/clear",
-                         "/api/sign", "/api/verify-sig"):
+                         "/api/sign", "/api/verify-sig", "/api/has-sig"):
             self._drain_body(length)
             return self.send_error_json(
                 404, "没有这个接口（新加的功能需要重启服务才生效）")
@@ -1111,7 +1182,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/api/image":
             limit = MAX_IMAGE_BODY
-        elif route in ("/api/print", "/api/upload"):
+        elif route in ("/api/print", "/api/upload", "/api/import-docx"):
             limit = MAX_UPLOAD_BODY
         else:
             limit = MAX_BODY
@@ -1124,6 +1195,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_print(raw)
         if route == "/api/upload":
             return self._post_upload(raw)
+        if route == "/api/import-docx":
+            return self._post_import_docx(raw)
         try:
             payload = json.loads(raw.decode("utf-8"))
         except Exception:
@@ -1135,6 +1208,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_edits(payload)
         if route == "/api/sign":
             return self._post_sign(payload)
+        if route == "/api/has-sig":
+            return self._post_has_sig(payload)
         if route == "/api/verify-sig":
             return self._post_verify_sig(payload)
         if route == "/api/autosave":
@@ -1173,12 +1248,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_split(payload)
         if route == "/api/merge":
             return self._post_merge(payload)
+        if route == "/api/replace_page":
+            return self._post_replace_page(payload)
         if route == "/api/stamp":
             return self._post_stamp(payload)
         if route == "/api/crop":
             return self._post_crop(payload)
         if route == "/api/unlock":
             return self.api_unlock(payload)
+        if route == "/api/docx":
+            return self._post_docx(payload)
         return self._post_export(payload)
 
     def _post_annotations(self, payload):
@@ -1263,6 +1342,41 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as exc:
             return self.send_error_json(500, f"写入暂存区失败: {exc}")
         return self.send_json({"ok": True, "path": path, "size": len(raw)})
+
+    def _post_import_docx(self, raw):
+        if not raw:
+            return self.send_error_json(400, "没有收到文件内容")
+        if not raw.startswith(b"PK\x03\x04"):
+            return self.send_error_json(400, "这不是 .docx 文件（内容不是 zip 包）")
+
+        hint = self.headers.get("X-Filename") or ""
+        try:
+            hint = urllib.parse.unquote(hint)
+        except Exception:
+            pass
+        stem_src = os.path.splitext(os.path.basename(hint))[0] or "文档"
+        stem = re.sub(r'[\\/:*?"<>|]', "_", stem_src)[:80] or "文档"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        try:
+            os.makedirs(EXPORT_DIR, exist_ok=True)
+        except OSError as exc:
+            return self.send_error_json(500, f"创建输出目录失败: {exc}")
+        out_path = unique_out_path(
+            os.path.join(EXPORT_DIR, f"{stem}-{stamp}.pdf"))
+
+        try:
+            import docxpdf
+            result = docxpdf.convert(raw, out_path)
+        except Exception as exc:
+            return self.send_engine_error(exc, "Word 转 PDF 失败: ")
+
+        return self.send_json({
+            "ok": True,
+            "path": out_path,
+            "pages": result.get("pages", 0),
+            "missing": result.get("missing", ""),
+            "notes": result.get("notes", []),
+        })
 
     def _post_print(self, raw):
         if not raw:
@@ -2052,6 +2166,49 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_engine_error(exc, "拆分失败: ")
         self.send_json({"ok": True, "files": made, "count": len(made)})
 
+    def _post_replace_page(self, payload):
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        real, err = self._readable(src)
+        if err:
+            return err
+
+        new_src = urllib.parse.unquote(str(payload.get("srcPath") or ""))
+        real_new, err = self._readable(new_src)
+        if err:
+            return err
+
+        try:
+            page_no = int(payload.get("page") or 0)
+            new_page = int(payload.get("srcPage") or 1)
+        except (TypeError, ValueError):
+            return self.send_error_json(400, "页码无效")
+        if page_no < 1:
+            return self.send_error_json(400, "页码无效")
+
+        hint = payload.get("name")
+        stem_src = (hint.strip() if isinstance(hint, str) and hint.strip()
+                    else os.path.splitext(os.path.basename(real))[0])
+        stem = re.sub(r'[\\/:*?"<>|]', "_", stem_src)[:60] or "文档"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        out_path = unique_out_path(
+            os.path.join(EXPORT_DIR, f"{stem}-替换第{page_no}页-{stamp}.pdf"))
+
+        try:
+            import pdfbatch
+            with _edit_lock:
+                result = pdfbatch.replace_page(
+                    real, out_path, page_no, real_new, new_page,
+                    password=str(payload.get("password") or "").encode("utf-8"))
+        except ValueError as exc:
+            return self.send_input_error(exc)
+        except Exception as exc:
+            return self.send_engine_error(exc, "替换页失败: ")
+
+        self.send_json({"ok": True, "path": out_path,
+                        "name": os.path.basename(out_path),
+                        "pages": result["pages"]})
+
     def _post_stamp(self, payload):
         src = urllib.parse.unquote(str(payload.get("path") or ""))
         real, err = self._readable(src)
@@ -2187,6 +2344,44 @@ class Handler(BaseHTTPRequestHandler):
                         "name": os.path.basename(out_path),
                         "pages": result["pages"]})
 
+    def _post_has_sig(self, payload):
+        import pdfbatch
+
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        if not src:
+            return self.send_error_json(400, "缺少 path 参数")
+        try:
+            real = os.path.realpath(src)
+            if not os.path.isfile(real):
+                return self.send_error_json(404, "文件不存在")
+            if not is_allowed(real):
+                return self.send_error_json(403, "该文件不在允许的扫描目录内")
+            doc = pdfbatch.open_doc(real)
+        except OSError:
+            return self.send_error_json(404, "文件不存在")
+        except Exception as exc:
+            return self.send_json({"ok": True, "count": 0, "note": str(exc)})
+
+        fields = []
+        for ref, o in sorted(doc.objects.items()):
+            if not isinstance(o, dict) or str(o.get("Type") or "") != "Sig":
+                continue
+            name = ""
+            for fr, fo in doc.objects.items():
+                if not isinstance(fo, dict):
+                    continue
+                v = fo.get("V")
+                if isinstance(v, tuple) and tuple(v) == ref:
+                    t = fo.get("T")
+                    if isinstance(t, bytes):
+                        name = t.decode("latin-1", "replace").strip("()")
+                    elif isinstance(t, str):
+                        name = t
+                    break
+            fields.append({"field": name})
+
+        self.send_json({"ok": True, "count": len(fields), "fields": fields})
+
     def _post_verify_sig(self, payload):
         import pdfverify
 
@@ -2284,11 +2479,32 @@ class Handler(BaseHTTPRequestHandler):
                 mb = d0.resolve(pr.get("MediaBox")) or [0, 0, 595, 842]
                 x1 = float(mb[2]) - 24
                 y0 = float(mb[1]) + 24
-                rect = (x1 - 180, y0, x1, y0 + 48)
+                rect = (x1 - 200, y0, x1, y0 + 72)
             except Exception:
-                rect = (60, 40, 240, 88)
+                rect = (60, 40, 260, 112)
 
         reason = payload.get("reason") if isinstance(payload.get("reason"), str) else ""
+
+        appearance = None
+        if payload.get("visible") and rect[2] > rect[0] and rect[3] > rect[1]:
+            cn = ""
+            try:
+                import pdfsign as _ps
+                if cert_obj is not None:
+                    cn = _ps.subject_cn(cert_obj.get("subject_raw") or b"")
+                elif cert_text:
+                    cn = _ps.subject_cn(
+                        _ps.cert_from_pem(cert_text)["subject_raw"])
+            except Exception:
+                cn = ""
+            labels = payload.get("appearanceLabels")
+            labels = labels if isinstance(labels, dict) else {}
+            appearance = [
+                {"label": labels.get("signer") or "签名者", "value": cn},
+                {"label": labels.get("time") or "时间",
+                 "value": time.strftime("%Y-%m-%d %H:%M")},
+                {"label": labels.get("reason") or "原因", "value": reason},
+            ]
         try:
             with _edit_lock:
                 pdfedit.apply_edits(
@@ -2309,7 +2525,8 @@ class Handler(BaseHTTPRequestHandler):
                     page=1, rect=rect, reason=reason[:200], tsa=tsa_arg,
                     certify=payload.get("certify") is True,
                     mdp=payload.get("mdp") or 1,
-                    key_obj=key_obj, cert_obj=cert_obj, chain=chain)
+                    key_obj=key_obj, cert_obj=cert_obj, chain=chain,
+                    appearance=appearance)
         except ValueError as exc:
             return self.send_error_json(400, str(exc))
         except Exception as exc:
@@ -2364,6 +2581,15 @@ class Handler(BaseHTTPRequestHandler):
         create_fields = sanitize_create_fields(payload.get("createFields"))
         delete_fields = sanitize_delete_fields(payload.get("deleteFields"))
 
+        optimize = None
+        opt_raw = payload.get("optimize")
+        if isinstance(opt_raw, dict) and opt_raw.get("enabled"):
+            try:
+                opt_dpi = int(opt_raw.get("dpi") or 150)
+            except (TypeError, ValueError):
+                opt_dpi = 150
+            optimize = {"enabled": True, "dpi": max(72, min(600, opt_dpi))}
+
         before_n = len(objects)
         objects = [o for o in objects if o.get("kind") != REDACT_KIND]
         dropped += before_n - len(objects)
@@ -2371,7 +2597,7 @@ class Handler(BaseHTTPRequestHandler):
         os.makedirs(EXPORT_DIR, exist_ok=True)
         hint = payload.get("name")
         if isinstance(hint, str) and hint.strip():
-            stem_src = hint.strip()
+            stem_src = os.path.splitext(hint.strip())[0] or hint.strip()
         else:
             stem_src = os.path.splitext(os.path.basename(real))[0]
         stem = re.sub(r'[\\/:*?"<>|]', "_", stem_src)[:80] or "文档"
@@ -2387,10 +2613,13 @@ class Handler(BaseHTTPRequestHandler):
                     {"pages": pages, "objects": objects,
                      "annotations": annots, "forms": forms,
                      "createFields": create_fields,
-                     "deleteFields": delete_fields},
+                     "deleteFields": delete_fields,
+                     "optimize": optimize},
                     image_dir=IMAGE_DIR,
                     security=enc)
         except Exception as exc:
+            if isinstance(exc, ValueError):
+                return self.send_input_error(exc, "导出失败: ")
             return self.send_engine_error(exc, "导出失败: ")
 
         if enc is not None and enc_pw:
@@ -2434,6 +2663,9 @@ class Handler(BaseHTTPRequestHandler):
 
         self.send_response(200)
         self.send_header("Content-Type", "application/pdf")
+        n_sig = int(result.get("strippedSignatures") or 0)
+        if n_sig:
+            self.send_header("X-Stripped-Signatures", str(n_sig))
         self.send_header("Connection", "close")
         self.close_connection = True
         self.send_header("Content-Length", str(len(body)))
@@ -2459,6 +2691,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Export-Annots",
                          str((result.get("annotations") or {}).get("written", 0)))
         self.send_header("X-Export-Images", str(result.get("images", 0)))
+        self.send_header("X-Objects-Deleted",
+                         str(result.get("objects_deleted", 0)))
+        self.send_header("X-Objects-Moved", str(result.get("objects_moved", 0)))
+        self.send_header("X-Objects-Replaced",
+                         str(result.get("objects_replaced", 0)))
+        _oskip = result.get("objects_skipped") or []
+        if _oskip:
+            self.send_header("X-Objects-Skipped", str(len(_oskip)))
         failed = result.get("images_failed") or []
         if failed:
             self.send_header("X-Export-Images-Failed", str(len(failed)))
@@ -2468,8 +2708,115 @@ class Handler(BaseHTTPRequestHandler):
         if miss:
             self.send_header("X-Export-CJK-Missing",
                              urllib.parse.quote(miss, safe=""))
+        _opt = result.get("optimize") or {}
+        if isinstance(_opt, dict) and _opt.get("resampled"):
+            self.send_header("X-Optimize-Resampled", str(_opt["resampled"]))
+            self.send_header("X-Optimize-Saved",
+                             str(max(0, int(_opt.get("before") or 0)
+                                     - int(_opt.get("after") or 0))))
+            if _opt.get("budget_hit"):
+                self.send_header("X-Optimize-Budget", "1")
         self.end_headers()
         self.wfile.write(body)
+
+    def _post_docx(self, payload):
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        if not src:
+            return self.send_error_json(400, "缺少 path 参数")
+        try:
+            real = os.path.realpath(src)
+            if not os.path.isfile(real):
+                return self.send_error_json(404, "源文件不存在")
+            if not is_allowed(real):
+                return self.send_error_json(403, "该文件不在允许的扫描目录内")
+        except OSError:
+            return self.send_error_json(404, "源文件不存在")
+
+        try:
+            limit = max(0, int(payload.get("pages") or 0))
+        except (TypeError, ValueError):
+            limit = 0
+        opts = {
+            "images": payload.get("images", True) is not False,
+            "max_pages": limit,
+        }
+
+        hint = payload.get("name")
+        if isinstance(hint, str) and hint.strip():
+            stem_src = os.path.splitext(hint.strip())[0] or hint.strip()
+        else:
+            stem_src = os.path.splitext(os.path.basename(real))[0]
+        stem = re.sub(r'[\\/:*?"<>|]', "_", stem_src)[:80] or "文档"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        out_path = unique_out_path(
+            os.path.join(EXPORT_DIR, f"{stem}-{stamp}.docx"))
+
+        try:
+            import pdfdocx
+            result = pdfdocx.build(real, out_path, opts)
+        except Exception as exc:
+            return self.send_engine_error(exc, "转 Word 失败: ")
+
+        try:
+            with open(out_path, "rb") as fp:
+                body = fp.read()
+        except OSError as exc:
+            return self.send_error_json(500, f"读取产物失败: {exc}")
+
+        self.send_response(200)
+        self.send_header(
+            "Content-Type",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header(
+            "Content-Disposition",
+            "attachment; filename*=UTF-8''" +
+            urllib.parse.quote(os.path.basename(out_path)))
+        self.send_header("X-Docx-Path",
+                         urllib.parse.quote(out_path, safe=""))
+        self.send_header("X-Docx-Pages", str(result.get("pages", 0)))
+        self.send_header("X-Docx-Tables", str(result.get("tables", 0)))
+        self.send_header("X-Docx-Images", str(result.get("images", 0)))
+        self.send_header("X-Docx-Images-Skipped",
+                         str(result.get("skippedImages", 0)))
+        self.send_header("X-Docx-Undecodable",
+                         str(result.get("undecodable", 0)))
+        self.send_header("X-Docx-Links",
+                         str(result.get("links", 0)))
+        self.send_header("X-Docx-Fields",
+                         str(result.get("fields", 0)))
+        self.send_header("X-Docx-Headings",
+                         str(result.get("headings", 0)))
+        bad = result.get("badPages") or []
+        if bad:
+            self.send_header("X-Docx-Bad-Pages",
+                             ",".join(str(x) for x in bad[:20]))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def api_objects(self, query):
+        paths = query.get("path", [])
+        if not paths:
+            return self.send_error_json(400, "缺少 path 参数")
+        target = urllib.parse.unquote(paths[0])
+        try:
+            page = max(1, int((query.get("page") or ["1"])[0]))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            real = os.path.realpath(target)
+            if not os.path.isfile(real):
+                return self.send_error_json(404, "文件不存在")
+            if not is_allowed(real, query, self):
+                return self.send_error_json(403, "该文件不在允许的扫描目录内")
+            import pdfobjs
+            info = pdfobjs.list_objects(real, page)
+        except Exception as exc:
+            return self.send_engine_error(exc, "解析图形对象失败: ")
+        self.send_json(info)
 
     def api_paragraphs(self, query):
         paths = query.get("path", [])
@@ -2574,19 +2921,30 @@ class Handler(BaseHTTPRequestHandler):
             stem_src = os.path.splitext(os.path.basename(src))[0]
         base_stem = re.sub(r'[\\/:*?"<>|]', "_", stem_src)[:80] or "文档"
 
+        mode = "repair"
+        repair_why = ""
         try:
             import pdfreflow
             with _edit_lock:
                 try:
-                    result = pdfreflow.apply_paragraph_edit(
+                    result = pdfreflow.apply_paragraph_repair(
                         real, out_path, page, para, text,
                         orig_text=orig, page_text=page_text, cell=cell)
                 except ValueError as exc:
-                    if cell is not None or "放不下" not in str(exc):
-                        raise
-                    result = pdfreflow.apply_paragraph_flow(
-                        real, out_path, page, para, text,
-                        orig_text=orig, page_text=page_text)
+                    repair_why = str(exc)
+                    mode = "reflow"
+                    print("[reflow] 原地改拒绝，降级重排：%s" % repair_why,
+                          file=sys.stderr, flush=True)
+                    try:
+                        result = pdfreflow.apply_paragraph_edit(
+                            real, out_path, page, para, text,
+                            orig_text=orig, page_text=page_text, cell=cell)
+                    except ValueError as exc2:
+                        if cell is not None or "放不下" not in str(exc2):
+                            raise
+                        result = pdfreflow.apply_paragraph_flow(
+                            real, out_path, page, para, text,
+                            orig_text=orig, page_text=page_text)
         except ValueError as exc:
             try:
                 if os.path.exists(out_path):
@@ -2636,6 +2994,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Reflow-New-Pages", str(result.get("new_pages") or 0))
         self.send_header("X-Reflow-Last-Page", str(result.get("last_page") or page))
         self.send_header("X-Reflow-Mapped", str(result.get("mapped_chars") or 0))
+        self.send_header("X-Reflow-Mode", str(result.get("mode") or mode))
+        if result.get("max_drift") is not None:
+            self.send_header("X-Reflow-Drift", str(result["max_drift"]))
+        if repair_why:
+            self.send_header("X-Reflow-Why",
+                             urllib.parse.quote(repair_why, safe=""))
         fb = str(result.get("fallback_chars") or "")
         if fb:
             self.send_header("X-Reflow-Fallback",
@@ -2777,6 +3141,10 @@ class Handler(BaseHTTPRequestHandler):
                          str(len(result.get("metadata_cleaned") or [])))
         self.send_header("X-Redact-Outline",
                          str(result.get("outline_titles_cleaned", 0)))
+        self.send_header("X-Redact-Bypass",
+                         urllib.parse.quote(
+                             json.dumps(result.get("bypass_cleaned") or {},
+                                        ensure_ascii=False), safe=""))
         self.send_header("X-Redact-Dropped", str(dropped))
         self.end_headers()
         self.wfile.write(body)

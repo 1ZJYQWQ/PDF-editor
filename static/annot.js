@@ -415,10 +415,19 @@ function locateSpanByText(rec, text) {
   return null;
 }
 
+function orientWave(el, box, rotation) {
+  if (rotation !== 90 && rotation !== 270) return;
+  const len = Math.max(1, Math.round(box.height));
+  el.style.setProperty('--wlen', len + 'px');
+  el.classList.add(rotation === 90 ? 'an-wave-vert' : 'an-wave-vert-l');
+}
+
 export function paintPageAnnotations(rec) {
 
   const old = rec.wrap.querySelector('.annot-layer');
   if (old) old.remove();
+
+  const rot = (rec.viewport && rec.viewport.rotation) || 0;
 
   const mine = annState.items.filter(a => a.page === rec.num);
   const ext = rec.pdfAnnots || [];
@@ -511,6 +520,8 @@ export function paintPageAnnotations(rec) {
       el.dataset.id = an.id;
       el.dataset.page = rec.num;
 
+      if (an.type === 'wavy') orientWave(el, r, rot);
+
       if (an.type === 'highlight') {
         el.style.background = hexToRgba(an.color, 0.42);
       } else {
@@ -528,17 +539,15 @@ export function paintPageAnnotations(rec) {
       const boxes = mergeLineRuns(extBoxes(ex, rec.viewport));
       for (const r of boxes) {
         const el = document.createElement('div');
-        el.className = 'an an-ext an-' + ex.type;
+        el.className = 'an an-ext';
         el.style.left = r.left + 'px';
         el.style.top = r.top + 'px';
         el.style.width = r.width + 'px';
         el.style.height = r.height + 'px';
-        el.style.color = ex.color;
         el.dataset.id = ex.eid;
         if (ex.contents) el.title = ex.contents;
         if (ex.eid === annState.activeId) el.classList.add('active');
         layer.appendChild(el);
-        dbg.drawn += 1;
       }
     }
   }
@@ -812,8 +821,8 @@ export async function annotationsToPdfItems() {
       const x1 = x0 + (an.rect.w / 100) * g.W;
       const y1 = g.y1 - (an.rect.y / 100) * g.H;
       const y0 = y1 - (an.rect.h / 100) * g.H;
-      out.push({ page: an.page, type: 'box', rects: [[x0, y0, x1, y1]],
-                 color, note, created: an.created,
+      out.push({ id: an.id, page: an.page, type: 'box',
+                 rects: [[x0, y0, x1, y1]], color, note, created: an.created,
 
                  width: an.width != null ? an.width : 1.5,
                  alpha: an.alpha != null ? an.alpha : 0,
@@ -844,7 +853,7 @@ export async function annotationsToPdfItems() {
     }
     if (!rects.length) continue;
 
-    out.push({ page: an.page, type: an.type, rects, color, note,
+    out.push({ id: an.id, page: an.page, type: an.type, rects, color, note,
                created: an.created });
   }
 

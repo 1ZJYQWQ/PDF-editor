@@ -104,6 +104,30 @@ export function hasAnyEdit(payload) {
   return false;
 }
 
+export function nativePayloadOf(ops) {
+  const out = new Map();
+  for (const o of ops || []) {
+    if (!o || !o.page) continue;
+    const index = Number(o.index);
+    if (!Number.isInteger(index) || index < 0) continue;
+    if (o.action !== 'delete' && o.action !== 'move' && o.action !== 'replace') continue;
+
+    const item = { page: o.page, kind: 'object', action: o.action, index };
+    if (o.action === 'move') {
+      const dx = Number(o.dx);
+      const dy = Number(o.dy);
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+      item.dx = Math.round(dx * 10) / 10;
+      item.dy = Math.round(dy * 10) / 10;
+    } else if (o.action === 'replace') {
+      if (!o.img) continue;
+      item.img = String(o.img);
+    }
+    out.set(o.page + ':' + index, item);
+  }
+  return [...out.values()];
+}
+
 export function dragDeltaToPdf(dxScreen, dyScreen, rw, rh, pw, ph) {
   return {
     dx: (dxScreen / (rw || 1)) * pw,

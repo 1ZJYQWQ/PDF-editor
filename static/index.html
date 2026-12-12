@@ -20,6 +20,16 @@
     <button class="btn" id="btnNewPdf" title="新建空白 PDF (N)" data-i18n-title="新建空白 PDF (N)">
       <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><polyline points="14 3 14 8 19 8"/><line x1="12" y1="12" x2="12" y2="17"/><line x1="9.5" y1="14.5" x2="14.5" y2="14.5"/></svg>
     </button>
+    <button class="btn" id="btnImportDocx"
+      title="打开一个 Word 文档（.docx），转成 PDF 阅读和编辑"
+      data-i18n="导入 Word" data-i18n-title="打开一个 Word 文档（.docx），转成 PDF 阅读和编辑">
+      <svg viewBox="0 0 24 24">
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 3 14 8 19 8"/>
+        <path d="M12 11v6"/><path d="M9.5 14.5L12 17l2.5-2.5"/>
+      </svg>
+      <span class="lbl" data-i18n="导入 Word">Word</span>
+    </button>
   </div>
   <div class="tb-sep"></div>
   <div class="tb-group" id="navGroup" hidden>
@@ -145,6 +155,16 @@
       </svg>
       <span class="lbl" data-i18n="导出">导出</span>
     </button>
+    <button class="btn" id="btnExportDocx"
+      title="把当前 PDF 导出为可编辑的 Word（.docx，另存为新文件）"
+      data-i18n="导出 Word" data-i18n-title="把当前 PDF 导出为可编辑的 Word（.docx，另存为新文件）">
+      <svg viewBox="0 0 24 24">
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 3 14 8 19 8"/>
+        <path d="M8.5 13l1.4 4 1.6-3 1.6 3 1.4-4"/>
+      </svg>
+      <span class="lbl" data-i18n="导出 Word">导出 Word</span>
+    </button>
   </div>
   <button class="btn" id="btnMore" title="更多" data-i18n-title="更多" hidden>
     <svg viewBox="0 0 24 24">
@@ -221,6 +241,25 @@
     </div>
     <div class="side-body">
       <div class="side-panel on" id="panelThumbs">
+        <div class="thumb-selbar" id="thumbSelBar" hidden>
+          <div class="selbar-row">
+            <span id="thumbSelCount" data-i18n="已选 0 页">已选 0 页</span>
+            <button class="link-btn" id="thumbSelClear" data-i18n="取消">取消</button>
+          </div>
+          <button class="selbar-btn" id="thumbExtract" data-i18n="提取为新文件">提取为新文件</button>
+          <button class="selbar-btn ghost" id="thumbReplace"
+            data-i18n="用另一份文件的页替换">用另一份文件的页替换</button>
+          <div class="selbar-col" id="thumbReplaceBox" hidden>
+            <div class="selbar-hint" id="thumbReplaceHint"></div>
+            <div class="selbar-row selbar-inline" id="thumbReplacePick">
+              <span data-i18n="用第">用第</span>
+              <input class="selbar-num" id="thumbReplacePage" type="number" min="1" value="1">
+              <span data-i18n="页">页</span>
+            </div>
+            <button class="selbar-btn" id="thumbReplaceGo" data-i18n="替换">替换</button>
+          </div>
+        </div>
+        <input type="file" id="thumbReplaceFile" accept=".pdf,application/pdf" hidden>
         <div id="thumbList"></div>
       </div>
       <div class="side-panel" id="panelOutline">
@@ -378,6 +417,8 @@
           title="导出 PDF (Ctrl+S)" data-i18n="导出 PDF" data-i18n-title="导出 PDF (Ctrl+S)">导出 PDF</button>
         <button class="ep-btn" id="btnEncExportPdf"
           title="加密导出…" data-i18n="加密导出…" data-i18n-title="加密导出…">加密导出…</button>
+        <button class="ep-btn" id="btnOptExportPdf"
+          title="压缩图片后导出（有损）" data-i18n="优化导出…" data-i18n-title="压缩图片后导出（有损）">优化导出…</button>
         <span class="edit-hint" id="editSaveHint"></span>
       </div>
       <div class="ep-row ep-redact-row">
@@ -691,9 +732,15 @@
         <select class="rp-input" id="fieldType">
           <option value="text" selected data-i18n="文本框">文本框</option>
           <option value="check" data-i18n="复选框">复选框</option>
+          <option value="choice" data-i18n="下拉框">下拉框</option>
         </select>
       </label>
-      <label class="rp-label"><span data-i18n="说明文字">说明文字</span>
+      <div class="rp-label col" id="fieldOptionsRow" hidden>
+        <span data-i18n="选项（每行一个）">选项（每行一个）</span>
+        <textarea class="rp-input area" id="fieldOptions" rows="3"
+          placeholder="选项 1&#10;选项 2" data-i18n-ph="每行一个选项"></textarea>
+      </div>
+      <label class="rp-label" id="fieldLabelRow"><span data-i18n="说明文字">说明文字</span>
         <input class="rp-input" id="fieldLabel" type="text"
           placeholder="跟着框一起显示" data-i18n-ph="跟着框一起显示">
       </label>
@@ -707,9 +754,9 @@
       </div>
     </div>
     <div class="field-bar" id="fieldBar" hidden>
-      <span class="fb-name" data-i18n="字段">字段</span>
+      <span class="fb-name" id="fbName" data-i18n="字段">字段</span>
       <input class="fb-input" id="fbLabel" type="text"
-        placeholder="说明文字" data-i18n-ph="说明文字">
+        placeholder="说明文字（可留空）" data-i18n-ph="说明文字（可留空）">
       <button class="fb-btn" id="fbDelete" data-i18n="删除">删除</button>
     </div>
     <div class="obj-bar" id="objBar" hidden>
@@ -819,6 +866,39 @@
         </div>
       </div>
     </div>
+    <div class="confirm-mask" id="optMask" hidden>
+      <div class="pw-box enc-box">
+        <div class="pw-head">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 9V4h5"/><path d="M20 15v5h-5"/>
+            <path d="M9 4L4 9"/><path d="M15 20l5-5"/>
+          </svg>
+          <span data-i18n="导出优化">导出优化</span>
+        </div>
+        <div class="pw-body">
+          <label class="enc-check">
+            <input type="checkbox" id="optImages">
+            <span data-i18n="压缩大图（有损）">压缩大图（有损）</span>
+          </label>
+          <div class="enc-row">
+            <span class="pw-label enc-row-label" data-i18n="目标分辨率">目标分辨率</span>
+            <select class="enc-select" id="optDpi">
+              <option value="100" data-i18n="100 dpi（最小）">100 dpi（最小）</option>
+              <option value="150" selected data-i18n="150 dpi（推荐）">150 dpi（推荐）</option>
+              <option value="200" data-i18n="200 dpi">200 dpi</option>
+              <option value="300" data-i18n="300 dpi（打印）">300 dpi（打印）</option>
+            </select>
+          </div>
+          <p class="pw-note" data-i18n="按整数倍缩小像素密度明显过高的图。JPEG 图片不处理（解不了）。这一步不可逆，但原文件不动。">
+            按整数倍缩小像素密度明显过高的图。JPEG 图片不处理（解不了）。这一步不可逆，但原文件不动。
+          </p>
+        </div>
+        <div class="pw-actions">
+          <button class="btn" id="optCancel" data-i18n="取消">取消</button>
+          <button class="btn primary" id="optOk" data-i18n="导出">导出</button>
+        </div>
+      </div>
+    </div>
     <div class="confirm-mask" id="signMask" hidden>
       <div class="pw-box sign-box">
         <div class="pw-head">
@@ -916,6 +996,34 @@
         </div>
       </div>
     </div>
+    <div class="confirm-mask" id="sigLossConfirm" hidden>
+      <div class="confirm-box">
+        <div class="cb-head danger">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3l9 16H3z"/>
+            <line x1="12" y1="10" x2="12" y2="14"/>
+            <circle cx="12" cy="16.6" r="0.9" fill="currentColor"/>
+          </svg>
+          <span data-i18n="这份文档有数字签名">这份文档有数字签名</span>
+        </div>
+        <div class="cb-body">
+          <p id="sigLossCount"></p>
+          <p data-i18n-html="继续会<strong>重写整份文件的字节</strong>，签名覆盖的范围随之改变，那些签名会失效。">
+            继续会<strong>重写整份文件的字节</strong>，签名覆盖的范围随之改变，那些签名会失效。
+          </p>
+          <p class="cb-note" data-i18n-html="签名是对<strong>字节</strong>做的摘要，改一个字节就作废 —— 这是密码学的必然，不是本工具的缺陷。纸质文件上签完字再改，也只能重新签。">
+            签名是对<strong>字节</strong>做的摘要，改一个字节就作废 —— 这是密码学的必然，不是本工具的缺陷。纸质文件上签完字再改，也只能重新签。
+          </p>
+          <p class="cb-note" data-i18n-html="产出的新文件里<strong>不再包含这些签名</strong>，需要重新签。原文件不会被改动。">
+            产出的新文件里<strong>不再包含这些签名</strong>，需要重新签。原文件不会被改动。
+          </p>
+        </div>
+        <div class="cb-foot">
+          <button class="ep-btn" id="sigLossCancel" data-i18n="取消">取消</button>
+          <button class="ep-btn danger" id="sigLossOk" data-i18n="仍然导出">仍然导出</button>
+        </div>
+      </div>
+    </div>
     <div class="sel-menu" id="selMenu" hidden>
       <button class="sm-btn" data-act="highlight" data-color="#fbbf24" title="高亮（黄）" data-i18n-title="高亮（黄）">
         <span class="sm-swatch" style="background:#fbbf24"></span><span data-i18n="高亮">高亮</span>
@@ -994,6 +1102,7 @@
   </div>
 </div>
 <input type="file" id="filePicker" accept="application/pdf,.pdf" hidden multiple>
+<input type="file" id="docxPicker" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
 <input type="file" id="imagePicker" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
 <script type="module" src="/static/app.js"></script>
 </body>

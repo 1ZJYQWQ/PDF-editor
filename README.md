@@ -85,11 +85,12 @@ python server.py --dir "你的 PDF 目录"
 常用命令：
 
 ```bash
-python run_tests.py        # 全部测试（39 个套件）
 python check.py            # 前端静态自检
 python fontcheck.py x.ttf  # 换字体前体检
 pip install pyinstaller && python -m PyInstaller pdfviewer.spec   # 自己打 exe
 ```
+
+> 完整测试套件在开发仓库里跑；这里是发布快照，不含测试源码。
 
 四个包怎么打（在项目根目录）：
 
@@ -102,7 +103,7 @@ Compress-Archive dist\PDFViewer\* dist\PDFViewer-win64.zip
 & "$env:LOCALAPPDATA\electron-builder\Cache\nsis\nsis-3.0.4.1\Bin\makensis.exe" `
   -DVERSION=<版本> -DVERNUM=<x.x.x.0> packaging\installer.nsi
 
-# 3) Electron 两种包
+# 3) Electron 两种包（需要 electron 壳；本仓库不含 electron/ 与 package.json）
 npx electron-builder --win
 Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 ```
@@ -125,7 +126,8 @@ Compress-Archive release\win-unpacked\* release\PDFViewer-electron.zip
 | **阅读** | 缩放、翻页、单页 / 双栏、缩略图、目录、搜索、书签、反色 |
 | **多标签** | 一个窗口开多份，各自记住滚动位置、缩放、编辑态与撤销栈（`Ctrl+Tab` 轮换、`Ctrl+W` 关闭） |
 | **标注** | 高亮 / 下划线 / 波浪线 / 删除线 / 便签 / 区域框注 → 写成 **PDF 原生注释**，导出后在 Firefox、Acrobat 里还能改能删 |
-| **编辑** | 图形对象（矩形 / 椭圆 / 直线 / 文字 / 涂白）、插入图片与手写签名图章（PNG / JPEG，保留透明，**那是图片不是数字签名**）、页面管理、原位替换 |
+| **编辑** | 图形对象（矩形 / 椭圆 / 直线 / 文字 / 涂白）、插入图片与手写签名图章（PNG / JPEG，保留透明，**那是图片不是数字签名**）、原有图片与矢量路径可选中 / 删除 / 平移 / 换图、页面管理、原位替换 |
+| **Word 双向** | **PDF → .docx**：标题层级按结构树与书签还原，表格、页眉页脚（`PAGE` 域）、下划线 / 删除线 / 底纹 / 上下标都在，导出的 .docx 能直接改；**.docx → PDF**：读页面 / 边距 / 字号 / 缩进算布局（不是从外观反推），断行走中文禁则与标点压缩，分页与 Word 对齐 |
 | **原地改字** | 双击正文直接编辑，字体度量按 canvas 实测对齐，中文**避头尾**（`，。）】》」` 悬挂、`（【《「` 推行） |
 | **段落重排** | 改写一段 → 重新折行 → 放不下就续到下一页，下方内容跟着移动 |
 | **表格** | 一格一格改字（改长自动撑高整行，边框跟着走）、按表格线认行、插行 / 删行（下面内容跟着走） |
@@ -221,11 +223,12 @@ flowchart LR
 ## 🧪 它凭什么值得信任
 
 ```
-python run_tests.py   →  39 个套件，0 失败
 python check.py       →  前端静态自检全过
+python fontcheck.py   →  字体度量体检（换字体前跑）
 ```
 
-> 没有 CI。这些数字是本机（Windows）跑出来的，徽章上写 `local` 就是这个意思——
+> 测试套件（40+ 个）在开发仓库里跑，这里是发布快照，不含测试源码。
+> 没有 CI：这些数字是本机（Windows）跑出来的，徽章上写 `local` 就是这个意思——
 > 不冒充自动构建的绿灯。
 
 - **零第三方依赖是真的**：运行时只用标准库，连 `requirements.txt` 都不存在

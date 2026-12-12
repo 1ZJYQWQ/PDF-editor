@@ -280,3 +280,108 @@ def decode(data):
             "parms": None,
         }
     return out
+
+_HALF = bytes(i >> 1 for i in range(256))
+
+def _avg2(a, b):
+    if len(a) != len(b):
+        n = min(len(a), len(b))
+        a, b = a[:n], b[:n]
+    if not a:
+        return b""
+    s = int.from_bytes(a.translate(_HALF)) + int.from_bytes(b.translate(_HALF))
+    return s.to_bytes(len(a), "big")
+
+def _resample2(raw, width, height, comps):
+    if width % 2 or height < 2:
+        return None
+    if comps == 3:
+        if (width * 3) % 6:
+            return None
+        step = 6
+    elif comps == 1:
+        if width % 2:
+            return None
+        step = 2
+    else:
+        return None
+
+    nw = width // 2
+    nh = height // 2
+    if nw <= 0 or nh <= 0:
+        return None
+    rstride = nw * comps
+    per_row = nw
+
+    hb = bytearray(height * per_row * comps)
+    for c in range(comps):
+        a = raw[c::step]
+        b = raw[c + comps::step]
+        n = min(len(a), len(b), height * per_row)
+        if n <= 0:
+            return None
+        hb[c::comps] = _avg2(a[:n], b[:n])
+
+    lines = [hb[i * rstride:(i + 1) * rstride] for i in range(height)]
+    even = b"".join(lines[0::2])
+    odd = b"".join(lines[1::2])
+    if len(even) != len(odd):
+        n = min(len(even), len(odd))
+        if n <= 0:
+            return None
+        even, odd = even[:n], odd[:n]
+    return _avg2(even, odd), nw, nh
+
+def resample(raw, width, height, comps, factor):
+    try:
+        factor = int(factor)
+        comps = int(comps)
+    except (TypeError, ValueError):
+        return raw, width, height
+    if factor <= 1 or width <= 0 or height <= 0 or comps not in (1, 3):
+        return raw, width, height
+
+    stride = width * comps
+    if len(raw) < stride * height:
+        return raw, width, height
+
+    if factor == 2:
+        fast = _resample2(raw, width, height, comps)
+        if fast is not None:
+            return fast
+
+    nw = max(1, width // factor)
+    nh = max(1, height // factor)
+
+    tmp = bytearray(nw * height * comps)
+    for y in range(height):
+        row = raw[y * stride:(y + 1) * stride]
+        o = y * nw * comps
+        for x in range(nw):
+            b = x * factor * comps
+            if comps == 3:
+                p = o + x * 3
+                tmp[p] = sum(row[b:b + 3 * factor:3]) // factor
+                tmp[p + 1] = sum(row[b + 1:b + 1 + 3 * factor:3]) // factor
+                tmp[p + 2] = sum(row[b + 2:b + 2 + 3 * factor:3]) // factor
+            else:
+                tmp[o + x] = sum(row[b:b + factor]) // factor
+
+    rstride = nw * comps
+    out = bytearray(nw * nh * comps)
+    for y in range(nh):
+        o = y * rstride
+        srcs = [((y * factor + k) * rstride) for k in range(factor)
+                if y * factor + k < height]
+        n = len(srcs)
+        if n == 2:
+            b0, b1 = srcs
+            for i in range(rstride):
+                out[o + i] = (tmp[b0 + i] + tmp[b1 + i]) >> 1
+            continue
+        for i in range(rstride):
+            s = 0
+            for base in srcs:
+                s += tmp[base + i]
+            out[o + i] = s // n
+    return bytes(out), nw, nh

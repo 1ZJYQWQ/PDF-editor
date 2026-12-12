@@ -16,6 +16,63 @@ TEXT_TYPES = ("Highlight", "Underline", "Squiggly", "StrikeOut")
 
 AUTHOR = "PDF Viewer"
 
+OWN_NM_PREFIX = "pv:"
+
+def _literal_text(v):
+    if isinstance(v, bytes) and v.startswith(b"(") and v.endswith(b")"):
+        return v[1:-1].decode("latin-1", "replace")
+    return ""
+
+def _annot_signature(d):
+    rect = d.get("Rect")
+    try:
+        rect = tuple(round(float(v), 1) for v in rect)
+    except (TypeError, ValueError):
+        return None
+    col = d.get("C") or []
+    try:
+        col = tuple(round(float(v), 3) for v in col)
+    except (TypeError, ValueError):
+        col = ()
+    return (str(d.get("Subtype")), rect, col, d.get("Contents") or b"")
+
+def strip_own_annotations(doc, page_refs, ids):
+    want = {OWN_NM_PREFIX + str(i) for i in (ids or ()) if i}
+    if not want:
+        return 0
+    gone = 0
+    for pref in page_refs:
+        page = doc.resolve(pref)
+        if not isinstance(page, dict):
+            continue
+        annots = doc.resolve(page.get("Annots"))
+        if not isinstance(annots, list):
+            continue
+        kept = []
+        hit = False
+        seen = set()
+        for a in annots:
+            d = doc.resolve(a) if isinstance(a, Ref) else None
+            if isinstance(d, dict):
+                if _literal_text(d.get("NM")) in want:
+                    doc.objects.pop(tuple(a), None)
+                    gone += 1
+                    hit = True
+                    continue
+                if _literal_text(d.get("T")) == AUTHOR:
+                    sig = _annot_signature(d)
+                    if sig is not None:
+                        if sig in seen:
+                            doc.objects.pop(tuple(a), None)
+                            gone += 1
+                            hit = True
+                            continue
+                        seen.add(sig)
+            kept.append(a)
+        if hit:
+            page["Annots"] = kept
+    return gone
+
 def _rgb(color):
     fallback = [1.0, 0.75, 0.1]
     if not isinstance(color, str):
@@ -122,7 +179,8 @@ def _annot_dict(doc, sub, rects, color, note, stamp, extra=None):
         "F": 4,
         "C": [round(c, 3) for c in _rgb(color)],
         "T": _pdf_text(AUTHOR),
-        "NM": _pdf_text(extra.get("id") or uuid.uuid4().hex[:16]),
+        "NM": _pdf_text(OWN_NM_PREFIX + str(extra.get("id")
+                                            or uuid.uuid4().hex[:16])),
     }
     if stamp:
         d["M"] = stamp
@@ -174,6 +232,10 @@ def _pdf_stamp(ms):
 def apply_annotations(doc, page_refs, items):
     per_page = {}
     skipped = 0
+
+    strip_own_annotations(
+        doc, page_refs,
+        [it.get("id") for it in (items or []) if isinstance(it, dict)])
 
     for it in items or []:
         if not isinstance(it, dict):

@@ -20,6 +20,8 @@ import {
 
 import { annotationsToPdfItems } from '/static/annot.js';
 
+import { nativePayload, resetNative } from '/static/natobj.js';
+
 import { requestFlush, requestDraft } from '/static/autosave.js';
 
 export const editState = {
@@ -591,6 +593,8 @@ export function repaintEdits() {
 
   syncRedactCount();
   syncReplaceCount();
+
+  document.dispatchEvent(new CustomEvent('pdf:edit-repaint'));
 }
 
 export function paintPageEdits(rec) {
@@ -970,6 +974,33 @@ export function movePage(from, to) {
   refreshPagePanel();
 }
 
+export function movePageTo(fromOrig, toOrig) {
+  if (fromOrig === toOrig) return;
+  const total = state.pageCount;
+  const order = editState.pages.order
+    ? [...editState.pages.order]
+    : Array.from({ length: total }, (_, i) => i);
+  const from = order.indexOf(fromOrig);
+  const to = order.indexOf(toOrig);
+  if (from < 0 || to < 0) return;
+
+  const [x] = order.splice(from, 1);
+  order.splice(to, 0, x);
+  editState.pages.order = order;
+  scheduleSave();
+  refreshPagePanel();
+  notifyPagesChanged();
+}
+
+export function pageOrder() {
+  const total = state.pageCount;
+  const o = editState.pages.order;
+  if (!o || o.length !== total) {
+    return Array.from({ length: total }, (_, i) => i);
+  }
+  return o;
+}
+
 export function insertBlank(afterIndex) {
   const info = editState.pageInfo[0] || { width: 595, height: 842 };
   editState.pages.insert.push({
@@ -1100,7 +1131,8 @@ export function buildExportPayload() {
 
     name: state.fileName,
     pages: editState.pages,
-    objects: payloadObjects(editState.objects),
+
+    objects: [...payloadObjects(editState.objects), ...nativePayload()],
 
     forms: getFormValues(),
 
@@ -1142,6 +1174,50 @@ export async function currentPdfBytes() {
   return new Uint8Array(await r.arrayBuffer());
 }
 
+async function confirmSignatureLoss(actionLabel) {
+  if (!state.filePath) return true;
+  let n = 0;
+  try {
+    const r = await api('/api/has-sig', {
+      method: 'POST',
+      body: { path: state.filePath },
+    });
+    n = Number(r && r.count) || 0;
+  } catch (e) {
+    return true;
+  }
+  if (n <= 0) return true;
+  return askSigLoss(n, actionLabel);
+}
+
+function askSigLoss(n, actionLabel) {
+  const mask = els.sigLossConfirm;
+  if (!mask) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    if (els.sigLossCount) {
+      els.sigLossCount.textContent = t('这份文档里有 {n} 个数字签名。', { n });
+    }
+    if (els.sigLossOk) {
+      els.sigLossOk.textContent = actionLabel || t('仍然导出');
+    }
+    mask.hidden = false;
+
+    const finish = (v) => {
+      mask.hidden = true;
+      if (els.sigLossOk) els.sigLossOk.removeEventListener('click', onOk);
+      if (els.sigLossCancel) els.sigLossCancel.removeEventListener('click', onNo);
+      mask.removeEventListener('click', onMask);
+      resolve(v);
+    };
+    const onOk = () => finish(true);
+    const onNo = () => finish(false);
+    const onMask = (e) => { if (e.target === mask) finish(false); };
+    if (els.sigLossOk) els.sigLossOk.addEventListener('click', onOk);
+    if (els.sigLossCancel) els.sigLossCancel.addEventListener('click', onNo);
+    mask.addEventListener('click', onMask);
+  });
+}
+
 export async function exportPdf(opts = {}) {
   if (!state.filePath) {
     toast(t('请先打开一个文档'), 1600);
@@ -1153,6 +1229,8 @@ export async function exportPdf(opts = {}) {
   if (opts.range) payload.range = String(opts.range);
 
   if (opts.encrypt) payload.encrypt = opts.encrypt;
+
+  if (opts.optimize) payload.optimize = opts.optimize;
   const nRedact = redactCount();
   const nReplace = replaceCount();
   const hasSpecial = nRedact > 0 || nReplace > 0;
@@ -1190,6 +1268,12 @@ export async function exportPdf(opts = {}) {
 
   const btns = [els.btnExportTop, els.btnExportPdf].filter(Boolean);
   if (btns.some(b => b.disabled)) return;
+
+  if (!(await confirmSignatureLoss(null))) {
+    toast(t('已取消导出'), 2400);
+    return;
+  }
+
   const setBusy = (on) => btns.forEach(b => {
     b.disabled = on;
     b.classList.toggle('busy', on);
@@ -1225,6 +1309,10 @@ export async function exportPdf(opts = {}) {
       try { outPath = decodeURIComponent(rawOut); } catch (e) { outPath = rawOut; }
     }
 
+    if (outPath && opts.silent) {
+
+      return { ok: true, name, outPath };
+    }
     if (outPath) {
 
       downloadServerFile(outPath, name);
@@ -1265,11 +1353,42 @@ export async function exportPdf(opts = {}) {
     } else if (fCreated && fCreated !== '0') {
       msg += t('，新建 {n} 个表单字段', { n: fCreated });
     }
+
+    const oDel = r.headers.get('X-Objects-Deleted') || '';
+    const oMov = r.headers.get('X-Objects-Moved') || '';
+    const oSkip = r.headers.get('X-Objects-Skipped') || '';
+    let objWarn = false;
+    if (oDel && oDel !== '0') msg += t('，删除 {n} 个图形对象', { n: oDel });
+    if (oMov && oMov !== '0') msg += t('，移动 {n} 个图形对象', { n: oMov });
+    if (oSkip && oSkip !== '0') {
+      msg += t('，{n} 个图形操作没有生效', { n: oSkip });
+      objWarn = true;
+    }
+
+    const optN = r.headers.get('X-Optimize-Resampled') || '';
+    if (optN && optN !== '0') {
+      const savedKb = Math.round(
+        Number(r.headers.get('X-Optimize-Saved') || 0) / 1024);
+      msg += t('，压缩 {n} 张图（省 {kb} KB）', { n: optN, kb: savedKb });
+      if (r.headers.get('X-Optimize-Budget') === '1') {
+        msg += t('；还有图没处理完，再导一次可继续压');
+      }
+    }
     if (miss) {
       msg += t('　⚠ 有 {v} 个字没能写入（字体里没有）：{miss}', { v: [...miss].length, miss });
-      toast(msg, 8000);
+      toast(msg, 8000, 'warn');
+    } else if (objWarn) {
+
+      toast(msg, 6000, 'warn');
     } else {
-      toast(msg, 3200);
+      toast(msg, 3200, 'ok');
+    }
+
+    if (opts.keepSource) {
+
+      resetNative();
+      document.dispatchEvent(new CustomEvent('pdf:edit-repaint'));
+      return { ok: true, name, outPath };
     }
 
     if (outPath) {
@@ -1277,14 +1396,96 @@ export async function exportPdf(opts = {}) {
       state.savedPath = outPath;
 
       state.exportPassword = opts.encrypt ? String(opts.encrypt.user || '') : null;
+
+      resetNative();
+      document.dispatchEvent(new CustomEvent('pdf:edit-repaint'));
     }
     await discardStage();
     return { ok: true, name, outPath };
   } catch (e) {
-    toast(e.message || t('导出失败'), 3000);
+    toast(e.message || t('导出失败'), 3000, 'err');
     return { ok: false, error: e.message || String(e) };
   } finally {
     setBusy(false);
+  }
+}
+
+export async function exportDocx() {
+  if (!state.filePath) {
+    toast(t('请先打开一个文档'), 1600);
+    return;
+  }
+  const btn = els.btnExportDocx;
+  if (btn && btn.disabled) return;
+
+  let dirty = false;
+  try { dirty = hasAnyEdit(buildExportPayload()); } catch (e) { dirty = false; }
+  if (dirty) {
+    const ok = confirm(t(
+      'Word 导出只转换原始 PDF 的内容。\n\n' +
+      '· 当前的文字编辑、批注、表单填写不会带进 Word\n' +
+      '· 原文件不会被修改，导出的是一份新的 .docx\n\n继续吗？'));
+    if (!ok) { toast(t('已取消'), 1600); return; }
+  }
+
+  if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+  try {
+    const r = await fetch('/api/docx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: state.filePath, name: state.fileName }),
+    });
+    if (!r.ok) {
+      let msg = t('导出失败 ({status})', { status: r.status });
+      try { const j = await r.json(); const m2 = errText(j); if (m2) msg = m2; } catch (e) {  }
+      throw new Error(msg);
+    }
+
+    const cd = r.headers.get('Content-Disposition') || '';
+    let name = (state.fileName || '文档').replace(/\.pdf$/i, '') + '.docx';
+    const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+    if (m) { try { name = decodeURIComponent(m[1]); } catch (e) {  } }
+
+    const rawOut = r.headers.get('X-Docx-Path') || '';
+    let outPath = rawOut;
+    if (rawOut) {
+      try { outPath = decodeURIComponent(rawOut); } catch (e) { outPath = rawOut; }
+    }
+
+    downloadBlob(await r.blob(), name);
+
+    const pages = r.headers.get('X-Docx-Pages') || '?';
+    const tables = Number(r.headers.get('X-Docx-Tables') || 0);
+    const imgs = Number(r.headers.get('X-Docx-Images') || 0);
+    const skip = Number(r.headers.get('X-Docx-Images-Skipped') || 0);
+    const links = Number(r.headers.get('X-Docx-Links') || 0);
+    const fields = Number(r.headers.get('X-Docx-Fields') || 0);
+
+    const heads = Number(r.headers.get('X-Docx-Headings') || 0);
+    const undec = Number(r.headers.get('X-Docx-Undecodable') || 0);
+    let msg = t('已导出 Word：{pages} 页', { pages });
+    if (tables) msg += t('、{n} 张表', { n: tables });
+    if (imgs) msg += t('、{n} 张图', { n: imgs });
+    if (links) msg += t('、{n} 个链接', { n: links });
+    if (fields) msg += t('、{n} 个已填表单值', { n: fields });
+    if (heads) msg += t('、{n} 个标题（导航窗格可用）', { n: heads });
+
+    const warn = [];
+    if (skip) {
+      warn.push(t('{n} 张图格式不支持（JPEG2000 / 传真编码），已跳过', { n: skip }));
+    }
+    if (undec) {
+      warn.push(t('{n} 个字符的字体没有编码表，无法还原（该处会留空）', { n: undec }));
+    }
+    if (warn.length) {
+      toast(msg + '；' + warn.join('；'), 9000, 'warn');
+    } else {
+      toast(msg, 3600, 'ok');
+    }
+  } catch (e) {
+    toast(e.message || t('导出失败'), 3000, 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
   }
 }
 
@@ -1330,8 +1531,47 @@ export function closeEncDialog() {
   clearEncErr();
 }
 
-async function submitEncDialog() {
-  if (!els.encMask || els.encMask.hidden) return;
+export function openOptDialog() {
+  if (!state.pdf || !state.filePath) {
+    toast(t('请先打开一个文档'), 1600);
+    return;
+  }
+  if (!els.optMask) return;
+
+  if (els.optImages) els.optImages.checked = false;
+  if (els.optDpi) els.optDpi.value = '150';
+  els.optMask.hidden = false;
+}
+
+export function closeOptDialog() {
+  if (els.optMask) els.optMask.hidden = true;
+}
+
+async function submitOptDialog() {
+  if (!els.optMask || els.optMask.hidden) return;
+  const dpi = els.optDpi ? (Number(els.optDpi.value) || 150) : 150;
+
+  if (!(els.optImages && els.optImages.checked)) {
+
+    closeOptDialog();
+    toast(t('没有勾选优化项，按普通导出处理'), 2000);
+    await exportPdf();
+    return;
+  }
+
+  const ok = confirm(t(
+    '图片会按 {dpi} dpi 重新采样：像素变少、画质下降，且不可撤销。\n\n' +
+    '· 原文件不会改动，导出的是一份新文件\n' +
+    '· JPEG 图片不处理（本工具解不了）\n\n继续吗？', { dpi }));
+  if (!ok) {
+    toast(t('已取消'), 1600);
+    return;
+  }
+  closeOptDialog();
+  await exportPdf({ optimize: { enabled: true, dpi } });
+}
+
+async function submitEncDialog() {  if (!els.encMask || els.encMask.hidden) return;
   const user = els.encUser ? els.encUser.value : '';
 
   if (!user) {
@@ -1400,6 +1640,11 @@ export async function redactPdf() {
     return;
   }
 
+  if (!(await confirmSignatureLoss(t('仍然涂黑')))) {
+    toast(t('已取消涂黑'), 2400);
+    return;
+  }
+
   const btn = els.btnRedactPdf;
   if (btn) { btn.disabled = true; btn.classList.add('busy'); }
 
@@ -1450,12 +1695,30 @@ export async function redactPdf() {
     const pages = r.headers.get('X-Redact-Pages') || '0';
     const outline = r.headers.get('X-Redact-Outline') || '0';
 
+    let bypass = {};
+    try {
+      const rawB = r.headers.get('X-Redact-Bypass') || '';
+      if (rawB) bypass = JSON.parse(decodeURIComponent(rawB)) || {};
+    } catch (e) { bypass = {}; }
+    const extra = [];
+    if (bypass.annotations) {
+      extra.push(t('{n} 条批注正文', { n: bypass.annotations }));
+    }
+    if (bypass.formValues) {
+      extra.push(t('{n} 个表单值', { n: bypass.formValues }));
+    }
+    if (bypass.embeddedFiles || bypass.associatedFiles) {
+      extra.push(t('附件'));
+    }
+
     const merged = (state.stage && state.stage.id)
       ? t('（已包含尚未保存的段落编辑）') : '';
     toast(t('涂黑完成{merged}：{pages} 页，移除 {glyphs} 个字形', { merged, pages, glyphs }) +
-      (outline !== '0' ? t('，清理 {outline} 条书签标题', { outline }) : ''), 4800);
+      (outline !== '0' ? t('，清理 {outline} 条书签标题', { outline }) : '') +
+      (extra.length ? t('，并清空了 {what}', { what: extra.join('、') }) : ''),
+      4800, 'ok');
   } catch (e) {
-    toast(e.message || t('涂黑失败'), 4000);
+    toast(e.message || t('涂黑失败'), 4000, 'err');
   } finally {
     if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
   }
@@ -1657,6 +1920,7 @@ export function bindEditUI() {
   els.btnEditRedo && els.btnEditRedo.addEventListener('click', redoEdit);
 
   els.btnExportPdf && els.btnExportPdf.addEventListener('click', exportPdf);
+  els.btnExportDocx && els.btnExportDocx.addEventListener('click', exportDocx);
 
   els.btnEncExportPdf && els.btnEncExportPdf.addEventListener('click',
     openEncDialog);
@@ -1676,6 +1940,15 @@ export function bindEditUI() {
 
       e.stopPropagation();
     }));
+
+  els.btnOptExportPdf && els.btnOptExportPdf.addEventListener('click',
+    openOptDialog);
+  els.optOk && els.optOk.addEventListener('click', submitOptDialog);
+  els.optCancel && els.optCancel.addEventListener('click', closeOptDialog);
+
+  els.optMask && els.optMask.addEventListener('click', (e) => {
+    if (e.target === els.optMask) closeOptDialog();
+  });
 
   els.btnRedactPdf && els.btnRedactPdf.addEventListener('click',
     openRedactConfirm);
@@ -1797,11 +2070,22 @@ export async function reflowParagraph(page, para, text, orig, pageText, cell) {
     if (fbRaw) {
       try { fb = decodeURIComponent(fbRaw); } catch (e) { fb = fbRaw; }
     }
+
+    const mode = r.headers.get('X-Reflow-Mode') || '';
+    const whyRaw = r.headers.get('X-Reflow-Why') || '';
+    let why = '';
+    if (whyRaw) {
+      try { why = decodeURIComponent(whyRaw); } catch (e) { why = whyRaw; }
+    }
+    const drift = parseFloat(r.headers.get('X-Reflow-Drift') || '');
     return {
       stageId: sid,
       stagePath: spath,
       linesBefore: lb ? parseInt(lb, 10) : null,
       linesAfter: la ? parseInt(la, 10) : null,
+      mode,
+      why,
+      drift: Number.isFinite(drift) ? drift : null,
       pages: parseInt(r.headers.get('X-Reflow-Pages') || '1', 10) || 1,
       newPages: parseInt(r.headers.get('X-Reflow-New-Pages') || '0', 10) || 0,
       fallback: fb,

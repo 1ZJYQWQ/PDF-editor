@@ -240,6 +240,26 @@ def cert_from_der(der):
         "e": e,
     }
 
+_CN_OID = bytes([0x55, 0x04, 0x03])
+
+def subject_cn(subject_raw):
+    try:
+        _tag, body, _nxt = read_tlv(subject_raw, 0)
+        for _tag2, rdn in split_items(body):
+            for _itag, attr in split_items(rdn):
+                parts = split_items(attr)
+                if len(parts) < 2:
+                    continue
+                if parts[0][1] != _CN_OID:
+                    continue
+                vtag, vbody = parts[1]
+                if vtag == 0x1E:
+                    return vbody.decode("utf-16-be", "replace").strip()
+                return vbody.decode("utf-8", "replace").strip()
+    except Exception:
+        return ""
+    return ""
+
 def _emsa_pkcs1_v15(digest, k):
     di = SHA256_DIGEST_INFO_PREFIX + digest
     if k < len(di) + 11:
@@ -347,7 +367,67 @@ def _set_docmdp(doc, sig_ref, level):
     cat["Perms"] = perms
     return int(level)
 
-def _add_sig_field(doc, page_no, rect, field_name, sig_ref):
+def _sig_appearance(doc, w, h, lines):
+    from pdfedit import ContentBuilder, build_cjk_font
+
+    rows = []
+    for item in lines or []:
+        label = str(item.get("label") or "").strip()
+        value = str(item.get("value") or "").strip()
+        if not value:
+            continue
+        rows.append((label + "：" if label else "") + value)
+    if not rows:
+        return None
+
+    joined = "".join(rows)
+    cid_ref = subset = None
+    if any(ord(c) > 255 for c in joined):
+        cid_ref, subset = build_cjk_font(doc, {ord(c) for c in joined})
+
+    cb = ContentBuilder()
+    if cid_ref is not None:
+        cb.set_cid_font(cid_ref, subset)
+
+    cb.rect(0, 0, w, h, (0.45, 0.45, 0.45),
+            fill=False, stroke=True, line_width=0.6)
+
+    n = len(rows)
+    pad = max(2.0, min(5.0, h * 0.07))
+    inner_w = max(8.0, w - 2 * pad)
+
+    size = max(3.5, min((h - 2 * pad) / (n * 1.35), 11.0))
+    lh = size * 1.35
+
+    fitted = []
+    for s in rows:
+        while s and cb.measure_text(s, size) > inner_w:
+            s = s[:-1]
+        fitted.append(s)
+
+    top_pad = (h - lh * n) / 2
+    y_first = h - top_pad - size
+    for i, s in enumerate(fitted):
+        cb.text(pad, y_first - i * lh, s, size, (0, 0, 0),
+                base_font="Helvetica")
+
+    data = ("\n".join(cb.ops) + "\n").encode("latin-1", "replace")
+
+    fonts = dict(cb.fonts)
+    if cb.cid_used and cid_ref is not None:
+        fonts[cb.CID_ALIAS] = cid_ref
+    res = {"Font": fonts} if fonts else {}
+
+    sd = {
+        "Type": Name("XObject"),
+        "Subtype": Name("Form"),
+        "BBox": [0, 0, round(w, 2), round(h, 2)],
+        "Resources": res,
+        "Length": len(data),
+    }
+    return doc.new_obj((sd, data))
+
+def _add_sig_field(doc, page_no, rect, field_name, sig_ref, ap_ref=None):
     import pdf_form
 
     pages = doc.page_refs()
@@ -369,6 +449,8 @@ def _add_sig_field(doc, page_no, rect, field_name, sig_ref):
         "P": page_ref,
         "V": sig_ref,
     }
+    if ap_ref is not None:
+        widget["AP"] = {"N": ap_ref}
     wref = doc.new_obj(widget)
 
     annots = doc.resolve(page.get("Annots"))
@@ -401,7 +483,8 @@ def _resolve_tsa(tsa):
 def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
              field_name="Signature1", reason="", name="", location="",
              contact="", hole=DEFAULT_HOLE, signing_time=None, tsa=None,
-             certify=False, mdp=1, chain=None, key_obj=None, cert_obj=None):
+             certify=False, mdp=1, chain=None, key_obj=None, cert_obj=None,
+             appearance=None):
     key = key_obj or rsa_key_from_pem(key_pem)
     cert = cert_obj or cert_from_pem(cert_pem)
     _check_key_cert(key, cert)
@@ -447,7 +530,17 @@ def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
         sig_dict["ContactInfo"] = contact
 
     sig_ref = doc.new_obj(sig_dict)
-    _add_sig_field(doc, page, rect, field_name, sig_ref)
+
+    ap_ref = None
+    if appearance:
+        try:
+            bx0, by0, bx1, by1 = [float(v) for v in rect]
+        except (TypeError, ValueError):
+            bx0 = by0 = bx1 = by1 = 0.0
+        if (bx1 - bx0) > 1 and (by1 - by0) > 1:
+            ap_ref = _sig_appearance(doc, bx1 - bx0, by1 - by0, appearance)
+
+    _add_sig_field(doc, page, rect, field_name, sig_ref, ap_ref)
     if certify:
         _set_docmdp(doc, sig_ref, mdp)
 
@@ -455,7 +548,7 @@ def sign_pdf(src, dst, key_pem, cert_pem, *, page=1, rect=(0, 0, 0, 0),
 
     def render(hole_size):
         sig_dict["Contents"] = b"<" + b"0" * (hole_size * 2) + b">"
-        build_pdf(doc, {}, tmp)
+        build_pdf(doc, {}, tmp, keep_signatures=True)
         with open(tmp, "rb") as fp:
             data = bytearray(fp.read())
 

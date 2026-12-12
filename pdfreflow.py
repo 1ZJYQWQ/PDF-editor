@@ -10,6 +10,38 @@ from pdfpara import build_rows, build_page_model, table_cells
 
 FALLBACK_ALIAS = "CJKfloor"
 
+_TEXT_TOKEN = re.compile(rb"\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>")
+_GRAPHIC_OP = re.compile(rb"\b(?:Do|re|sh|BI)\b|(?<![A-Za-z])[mlc](?![A-Za-z])")
+_BT_BLOCK = re.compile(rb"\bBT\b(.*?)\bET\b", re.S)
+
+def strip_empty_text_blocks(data):
+    if b"BT" not in data:
+        return data
+    out = bytearray()
+    pos = 0
+    cut = False
+    for m in _BT_BLOCK.finditer(data):
+        block = m.group(1)
+        has_text = False
+        for t in _TEXT_TOKEN.finditer(block):
+            s = t.group(0)
+            if s.startswith(b"<"):
+                if s[1:-1].strip(b"0 \t\r\n"):
+                    has_text = True
+                    break
+            elif len(s) > 2:
+                has_text = True
+                break
+        if has_text or _GRAPHIC_OP.search(block):
+            continue
+        out += data[pos:m.start()]
+        pos = m.end()
+        cut = True
+    if not cut:
+        return data
+    out += data[pos:]
+    return bytes(out)
+
 def load_page_model(path, page_no=1):
     with open(path, "rb") as fp:
         doc = PDFDocument.load(fp.read())
@@ -27,12 +59,30 @@ def load_page_model(path, page_no=1):
     return doc, pref, content, ip, rows, paras
 
 def char_of(ip):
+    _adopt_identity_fonts(ip)
+
     def f(g):
         fi = ip.fonts.get(g.font_alias)
         if not fi:
             return ""
         return fi.text_of([g.code])
     return f
+
+def _adopt_identity_fonts(ip):
+    if getattr(ip, "_id_scanned", False):
+        return
+    ip._id_scanned = True
+    groups = {}
+    for g in getattr(ip, "glyphs", ()):
+        groups.setdefault(g.font_alias, []).append(g.code)
+    for alias, codes in groups.items():
+        fi = ip.fonts.get(alias)
+        if fi is None or getattr(fi, "to_unicode", None):
+            continue
+        try:
+            fi.adopt_identity(codes)
+        except AttributeError:
+            pass
 
 def _rev_map(fi):
     rev = getattr(fi, "_rev", None)
@@ -123,15 +173,57 @@ def unique_font_alias(doc, page_ref, base):
         name = "%s%d" % (base, n)
     return name
 
+def measured_glyphs(rows, ch, size, tol=0.6):
+    buckets = {}
+    for r in rows:
+        gs = r["g"]
+        for i, g in enumerate(gs):
+            if abs((g.font_size or 0) - size) > tol:
+                continue
+            t = ch(g)
+            if not t or t == "\n":
+                continue
+            if i + 1 < len(gs):
+                adv = gs[i + 1].x0 - g.x0
+            else:
+                adv = g.x1 - g.x0
+            if adv <= 0:
+                continue
+            buckets.setdefault((t, g.font_alias), []).append((adv, g.code))
+
+    exact = {}
+    loose = {}
+    for k, v in buckets.items():
+        v.sort(key=lambda x: x[0])
+        adv, code = v[len(v) // 2]
+        exact[k] = (k[1], code, adv)
+        loose.setdefault(k[0], []).append((adv, k[1], code))
+    merged = dict(exact)
+    for t, ws in loose.items():
+        if t not in merged:
+            ws.sort(key=lambda x: x[0])
+            adv, alias, code = ws[len(ws) // 2]
+            merged[t] = (alias, code, adv)
+    return merged
+
 def char_runs(text, fi, alias, size, subset, extra=None, fonts=None,
-              fallback_alias=None):
+              fallback_alias=None, glyphs=None):
     floor = fallback_alias or FALLBACK_ALIAS
     rev = _rev_map(fi)
+
     out = []
     for ch in text:
         if ch == "\n":
             out.append((ch, None, None, 0.0, 0, False))
             continue
+        if glyphs:
+            hit = glyphs.get(ch)
+            if hit is not None:
+                a, code, w = hit
+                fi2 = (fonts or {}).get(a)
+                if fi2 is not None:
+                    out.append((ch, a, code, w, fi2.code_bytes, False))
+                    continue
         if extra:
             hit = extra.get(ch)
             if hit is not None:
@@ -1190,7 +1282,8 @@ def _prepare_edit(src_path, page_no, para_index, new_text,
 
     runs = char_runs(new_text, fi, alias, size, subset,
                     extra=extra_map, fonts=ip.fonts,
-                    fallback_alias=floor_alias)
+                    fallback_alias=floor_alias,
+                    glyphs=measured_glyphs(p["rows"], char_of(ip), size))
     lines = wrap_runs(runs, first_x, cont_x, right, tol=max(0.5, size * 0.5))
 
     cols = {q.get("col", 0) for q in paras}
@@ -1211,6 +1304,7 @@ def _prepare_edit(src_path, page_no, para_index, new_text,
         "code_bytes": code_bytes, "alias": alias, "fi": fi,
         "size": size, "first_x": first_x, "cont_x": cont_x, "right": right,
         "gap": gap, "lines": lines, "subset": subset, "miss": miss,
+        "runs": runs,
         "extra_map": extra_map, "map_source": map_source,
         "conflicts": conflicts, "floor_alias": floor_alias,
         "shift_x0": shift_x0, "shift_x1": shift_x1,
@@ -1314,7 +1408,13 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
 
     killed = {(g.op_index, g.char_index) for g in ip.glyphs}
     del_content = _rewrite_text(content, killed, code_bytes)
+    del_content = strip_empty_text_blocks(del_content)
     page = doc.resolve(pref)
+    old = page.get("Contents")
+    for it_ in (old if isinstance(old, list) else
+                ([old] if old is not None else [])):
+        if isinstance(it_, Ref):
+            doc.objects.pop((int(it_[0]), int(it_[1])), None)
     page["Contents"] = [
         doc.new_obj(({"Length": len(del_content)}, del_content)),
         doc.new_obj(({"Length": len(ops)}, ops)),
@@ -1342,6 +1442,91 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
         "mapped_chars": len(extra_map),
         "map_conflicts": conflicts,
         "fallback_chars": "".join(sorted(miss)),
+    }
+
+def apply_paragraph_repair(src_path, out_path, page_no, para_index, new_text,
+                           orig_text=None, page_text=None, cell=None,
+                           max_ratio=0.08):
+    ctx = _prepare_edit(src_path, page_no, para_index, new_text,
+                        orig_text=orig_text, page_text=page_text, cell=cell)
+    doc, pref, content, ip = ctx["doc"], ctx["pref"], ctx["content"], ctx["ip"]
+    p = ctx["p"]
+    rows = p["rows"]
+    size, extra_map = ctx["size"], ctx["extra_map"]
+
+    lines = [[]]
+    for r in ctx["runs"]:
+        if r[0] == "\n":
+            lines.append([])
+        else:
+            lines[-1].append(r)
+
+    if len(lines) != len(rows):
+        raise ValueError("行数从 %d 变成 %d，需要重排"
+                         % (len(rows), len(lines)))
+
+    code_bytes = ctx.get("code_bytes") or {a: fi.code_bytes
+                                           for a, fi in ip.fonts.items()}
+    items = []
+    worst = 0.0
+    for li, (runs, row) in enumerate(zip(lines, rows)):
+        new_w = sum(r[3] for r in runs)
+        orig_w = row["x1"] - row["x0"]
+        if new_w <= 0.01 or orig_w <= 0.01:
+            raise ValueError("第 %d 行变成空的，需要重排" % (li + 1))
+        drift = (new_w - orig_w) / orig_w
+        worst = max(worst, abs(drift))
+        if abs(drift) > max_ratio:
+            raise ValueError(
+                "第 %d 行宽度变了 %.0f%%（超过 %.0f%% 就不敢原地改了，"
+                "否则字会被压扁），需要重排"
+                % (li + 1, abs(drift) * 100, max_ratio * 100))
+        if any(r[1] is None or r[2] is None for r in runs):
+            raise ValueError("这段里有字当前字体排不出来，需要重排")
+
+        scale = orig_w / new_w
+        x = row["x0"]
+        for (_c, a, code, w, nb, _fb) in runs:
+            items.append((x, row["y"], a, size, _hex(code, nb)))
+            x += w * scale
+
+    ops = runs_to_ops(items)
+
+    killed = {(g.op_index, g.char_index) for r in rows for g in r["g"]}
+    del_content = _rewrite_text(content, killed, code_bytes)
+    del_content = strip_empty_text_blocks(del_content)
+
+    page = doc.resolve(pref)
+    old = page.get("Contents")
+    for it_ in (old if isinstance(old, list) else
+                ([old] if old is not None else [])):
+        if isinstance(it_, Ref):
+            doc.objects.pop((int(it_[0]), int(it_[1])), None)
+    page["Contents"] = [
+        doc.new_obj(({"Length": len(del_content)}, del_content)),
+        doc.new_obj(({"Length": len(ops)}, ops)),
+    ]
+
+    from pdfedit import build_pdf
+    size_bytes = build_pdf(doc, {}, out_path)
+    return {
+        "ok": True,
+        "mode": "repair",
+        "size": size_bytes,
+        "page": page_no,
+        "para": para_index,
+        "chars": len([c for c in new_text if c != "\n"]),
+        "max_drift": round(worst, 4),
+        "mapped_chars": len(extra_map),
+        "lines_before": len(rows),
+        "lines_after": len(rows),
+        "shift": 0.0,
+        "font": ctx["alias"],
+        "map_source": ctx["map_source"],
+        "pages_affected": 1,
+        "new_pages": 0,
+        "last_page": page_no,
+        "fallback_chars": "",
     }
 
 def list_paragraphs(src_path, page_no=1):
@@ -1611,6 +1796,8 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
                 y_min=bottom, stretch=False)
         del_content = (raw if pre_cleaned
                        else _rewrite_text(raw, killed, cb)) if raw.strip() else b""
+        if del_content and not pre_cleaned:
+            del_content = strip_empty_text_blocks(del_content)
 
         items = []
         for r in fixed:
@@ -1642,6 +1829,13 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
         ops = runs_to_ops(items)
 
         page_dict = doc.resolve(ref)
+        if del_content:
+            old = page_dict.get("Contents")
+            olds = old if isinstance(old, list) else (
+                [old] if old is not None else [])
+            for it_ in olds:
+                if isinstance(it_, Ref):
+                    doc.objects.pop((int(it_[0]), int(it_[1])), None)
         streams = []
         if del_content:
             streams.append(doc.new_obj(({"Length": len(del_content)}, del_content)))

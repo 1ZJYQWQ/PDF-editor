@@ -624,6 +624,82 @@ def _rewrite_refs(val, offset):
         return (_rewrite_refs(val[0], offset), val[1])
     return val
 
+def _collect_refs(val, out):
+    if isinstance(val, Ref):
+        out.add(val)
+    elif isinstance(val, list):
+        for v in val:
+            _collect_refs(v, out)
+    elif isinstance(val, dict):
+        for v in val.values():
+            _collect_refs(v, out)
+    elif isinstance(val, tuple) and len(val) == 2 and isinstance(val[0], dict):
+        _collect_refs(val[0], out)
+
+def replace_page(src_path, out_path, page_no, new_path, new_page,
+                 password=b"", security=None):
+    base = open_doc(src_path, password)
+    other = open_doc(new_path, password)
+
+    base_refs = base.page_refs()
+    if not (1 <= page_no <= len(base_refs)):
+        raise ValueError("要替换的页码超出范围（本文档共 %d 页）" % len(base_refs))
+    src_refs = other.page_refs()
+    if not src_refs:
+        raise ValueError("要用的那份文件里没有页面")
+    if not (1 <= new_page <= len(src_refs)):
+        raise ValueError("来源页码超出范围（那份文件共 %d 页）" % len(src_refs))
+
+    target = src_refs[new_page - 1]
+
+    page = other.resolve(target)
+    if isinstance(page, dict):
+        for key in ("MediaBox", "CropBox", "Resources", "Rotate"):
+            if key not in page:
+                val = other.inherited(target, key)
+                if val is not None:
+                    page[key] = val
+    else:
+        raise ValueError("那一页没法解析，可能文件已损坏")
+
+    refs = set()
+    stack = [target]
+    while stack:
+        ref = stack.pop()
+        if ref in refs or ref not in other.objects:
+            continue
+        refs.add(ref)
+        found = set()
+        _collect_refs(other.objects[ref], found)
+        for r in found:
+            if r not in refs:
+                stack.append(r)
+
+    offset = base.max_obj + 1
+    for ref in refs:
+        base.objects[Ref(ref[0] + offset, ref[1])] = _rewrite_refs(
+            other.objects[ref], offset)
+    base.max_obj = max(base.max_obj, other.max_obj + offset)
+
+    new_ref = Ref(target[0] + offset, target[1])
+    swapped = list(base_refs)
+    swapped[page_no - 1] = new_ref
+
+    pages_node = base.resolve(base.pages_ref)
+    if not isinstance(pages_node, dict):
+        raise ValueError("本文档的页面树无法解析")
+    for r in swapped:
+        obj = base.resolve(r)
+        if isinstance(obj, dict):
+            obj["Parent"] = base.pages_ref
+
+    pages_node["Kids"] = swapped
+    pages_node["Count"] = len(swapped)
+
+    build_pdf(base, {}, out_path, security=security or doc_security(base))
+    return {"pages": len(swapped), "replaced": page_no,
+            "sourcePage": new_page}
+
 def merge_documents(paths, out_path, password=b""):
     if not isinstance(paths, (list, tuple)) or len(paths) < 2:
         raise ValueError("合并至少需要两份文档")

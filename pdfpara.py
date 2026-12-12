@@ -171,8 +171,9 @@ def table_cells(p, gap_ratio=2.0, min_gap=6.0, tol=5.0):
     return cells, cols
 
 def build_page_model(glyphs, gap_min=12.0, indent_tol=3.0, gap_tol=0.25,
-                     rules=None):
-    bands = split_columns(glyphs, gap_min=gap_min)
+                     rules=None, bands=None):
+    if bands is None:
+        bands = split_columns(glyphs, gap_min=gap_min)
     band_rows = [build_rows(b) for b in bands]
     band_rows = [rs for rs in band_rows if rs]
 

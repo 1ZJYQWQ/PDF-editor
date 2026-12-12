@@ -207,6 +207,10 @@ def inflate_stream(raw, limit=MAX_INFLATE):
 class Name(str):
     __slots__ = ()
 
+PV_EDIT_KEY = "PVEdit"
+PV_FONT_KEY = "PVFont"
+PV_FIELD_KEY = "PVField"
+
 class Ref(tuple):
     __slots__ = ()
 
@@ -311,6 +315,7 @@ class PDFDocument:
         self.encrypted = False
         self.password_ok = True
         self._open_password = b""
+        self._raw_streams = {}
 
     @staticmethod
     def is_stream(val):
@@ -474,6 +479,7 @@ class PDFDocument:
                 self.max_obj = max(self.max_obj, onum)
 
     def _parse_objects(self, data):
+        self._raw_streams.clear()
         spans = []
         starts = []
 
@@ -518,6 +524,9 @@ class PDFDocument:
                         value, raw, self._decryptor, num, gen)
                     value = dict(value)
                     if decoded:
+                        if self._decryptor is None:
+                            self._raw_streams[(num, gen)] = (
+                                dict(value), raw, id(sdata))
                         value.pop("Filter", None)
                         value.pop("DecodeParms", None)
                     value["Length"] = len(sdata)
@@ -843,7 +852,230 @@ def _encrypt_stream(sdict, sdata, sec, num, gen):
     nd["Length"] = len(body)
     return nd, body
 
-def build_pdf(doc, extra_streams, out_path, security=None):
+def count_signatures(doc):
+    return sum(1 for o in doc.objects.values()
+               if isinstance(o, dict) and str(o.get("Type") or "") == "Sig")
+
+def strip_signature_fields(doc):
+    sigs = {ref for ref, o in doc.objects.items()
+            if isinstance(o, dict) and str(o.get("Type") or "") == "Sig"}
+    if not sigs:
+        return 0
+
+    fields = set()
+    for ref, o in list(doc.objects.items()):
+        if not isinstance(o, dict):
+            continue
+        if str(o.get("FT") or "") == "Sig":
+            fields.add(ref)
+        elif isinstance(o.get("V"), Ref) and tuple(o["V"]) in sigs:
+            fields.add(ref)
+    for ref in list(fields):
+        o = doc.objects.get(ref)
+        if isinstance(o, dict):
+            for k in (o.get("Kids") or []):
+                if isinstance(k, Ref):
+                    fields.add(tuple(k))
+
+    dead = sigs | fields
+
+    for p_ref in doc.page_refs():
+        page = doc.objects.get(tuple(p_ref))
+        if not isinstance(page, dict):
+            continue
+        annots = page.get("Annots")
+        if not isinstance(annots, list):
+            continue
+        kept = [a for a in annots
+                if not (isinstance(a, Ref) and tuple(a) in dead)]
+        if len(kept) != len(annots):
+            page["Annots"] = kept
+
+    root = doc.objects.get(tuple(doc.root_ref)) if doc.root_ref else None
+    if isinstance(root, dict):
+        acro = doc.resolve(root.get("AcroForm"))
+        if isinstance(acro, dict):
+            fl = acro.get("Fields")
+            if isinstance(fl, list):
+                kept = [f for f in fl
+                        if not (isinstance(f, Ref) and tuple(f) in dead)]
+                if kept:
+                    acro["Fields"] = kept
+                else:
+                    acro.pop("Fields", None)
+                    root.pop("AcroForm", None)
+
+        perms = doc.resolve(root.get("Perms"))
+        if isinstance(perms, dict):
+            for k in ("DocMDP", "UR3"):
+                v = perms.get(k)
+                if isinstance(v, Ref) and tuple(v) in dead:
+                    perms.pop(k, None)
+            if not perms:
+                root.pop("Perms", None)
+
+    for ref in dead:
+        doc.objects.pop(ref, None)
+
+    return len(sigs)
+
+_FLATE_GAIN = 0.8
+
+def _flate_if_worth(sdict, sdata):
+    if sdict.get("Filter") is not None or sdict.get("DecodeParms") is not None:
+        return sdict, sdata
+    if len(sdata) < 1024:
+        return sdict, sdata
+    try:
+        comp = zlib.compress(sdata, 6)
+    except Exception:
+        return sdict, sdata
+    if len(comp) >= len(sdata) * _FLATE_GAIN:
+        return sdict, sdata
+    out = dict(sdict)
+    out["Filter"] = Name("FlateDecode")
+    out["Length"] = len(comp)
+    return out, comp
+
+_OBJSTM_CHUNK = 200
+
+def _is_index_stream(val):
+    if not (isinstance(val, tuple) and len(val) == 2 and isinstance(val[0], dict)):
+        return False
+    return val[0].get("Type") in ("ObjStm", "XRef")
+
+def _ref_pair(v):
+    if not isinstance(v, Ref):
+        return None
+    try:
+        return (int(v[0]), int(v[1]))
+    except (TypeError, ValueError, IndexError):
+        return None
+
+def _stream_dict(val):
+    if isinstance(val, tuple) and len(val) == 2 and isinstance(val[0], dict):
+        return val[0]
+    if isinstance(val, dict):
+        return val
+    return None
+
+def strip_own_edit_content(doc):
+    stats = {"streams": 0, "fonts": 0, "duplicates": 0}
+    pages = []
+    for pref in doc.page_refs():
+        page = doc.resolve(pref)
+        if isinstance(page, dict):
+            pages.append(page)
+
+    for page in pages:
+        cur = page.get("Contents")
+        if isinstance(cur, list):
+            kept = []
+            for x in cur:
+                sd = _stream_dict(doc.resolve(x))
+                if sd is not None and sd.get(PV_EDIT_KEY):
+                    k = _ref_pair(x)
+                    if k:
+                        doc.objects.pop(k, None)
+                    stats["streams"] += 1
+                    continue
+                kept.append(x)
+            if len(kept) != len(cur):
+                page["Contents"] = kept
+        elif cur is not None:
+            sd = _stream_dict(doc.resolve(cur))
+            if sd is not None and sd.get(PV_EDIT_KEY):
+                k = _ref_pair(cur)
+                if k:
+                    doc.objects.pop(k, None)
+                page["Contents"] = []
+                stats["streams"] += 1
+
+    for page in pages:
+        cur = page.get("Contents")
+        if not isinstance(cur, list) or len(cur) < 2:
+            continue
+        prev = None
+        cut = len(cur)
+        for i in range(len(cur) - 1, -1, -1):
+            v = doc.resolve(cur[i])
+            if not isinstance(v, tuple):
+                break
+            if prev is None:
+                prev = v[1]
+                continue
+            if v[1] != prev:
+                break
+            cut = i
+        if cut < len(cur) - 1:
+            for i in range(cut, len(cur) - 1):
+                k = _ref_pair(cur[i])
+                if k:
+                    doc.objects.pop(k, None)
+            page["Contents"] = cur[:cut] + [cur[-1]]
+            stats["duplicates"] += len(cur) - 1 - cut
+
+    font_keys = {k for k, v in doc.objects.items()
+                 if isinstance(v, dict) and v.get(PV_FONT_KEY)}
+    if not font_keys:
+        return stats
+
+    for page in pages:
+        res = page.get("Resources")
+        if isinstance(res, Ref):
+            res = doc.resolve(res)
+        if not isinstance(res, dict):
+            continue
+        fonts = res.get("Font")
+        if isinstance(fonts, Ref):
+            fonts = doc.resolve(fonts)
+        if not isinstance(fonts, dict):
+            continue
+        for alias in list(fonts.keys()):
+            if _ref_pair(fonts[alias]) in font_keys:
+                del fonts[alias]
+
+    for k in font_keys:
+        f = doc.objects.get(k)
+        if not isinstance(f, dict):
+            continue
+        victims = [k]
+        desc_arr = doc.resolve(f.get("DescendantFonts"))
+        for d in (desc_arr if isinstance(desc_arr, list) else []):
+            dk = _ref_pair(d)
+            if dk is None:
+                continue
+            victims.append(dk)
+            ddict = doc.resolve(d)
+            if isinstance(ddict, dict):
+                fdesc = doc.resolve(ddict.get("FontDescriptor"))
+                fdk = _ref_pair(ddict.get("FontDescriptor"))
+                if fdk:
+                    victims.append(fdk)
+                    if isinstance(fdesc, dict):
+                        ffk = _ref_pair(fdesc.get("FontFile2"))
+                        if ffk:
+                            victims.append(ffk)
+        tuk = _ref_pair(f.get("ToUnicode"))
+        if tuk:
+            victims.append(tuk)
+        for vt in victims:
+            doc.objects.pop(vt, None)
+        stats["fonts"] += 1
+    return stats
+
+def _objstm_eligible(val):
+    if isinstance(val, tuple):
+        return False
+    if isinstance(val, dict):
+        if val.get("Type") in ("ObjStm", "XRef"):
+            return False
+    return True
+
+def build_pdf(doc, extra_streams, out_path, security=None,
+              keep_signatures=False, use_objstm=None, mark_edit=False):
+    if not keep_signatures:
+        strip_signature_fields(doc)
     out = bytearray()
     out += b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
 
@@ -856,6 +1088,8 @@ def build_pdf(doc, extra_streams, out_path, security=None):
         sdict = {
             "Length": len(content),
         }
+        if mark_edit:
+            sdict[PV_EDIT_KEY] = True
         stream_ref = doc.new_obj((sdict, content))
 
         page = doc.objects.get((pnum, pgen))
@@ -878,17 +1112,45 @@ def build_pdf(doc, extra_streams, out_path, security=None):
         old_enc = getattr(doc, "_encrypt_ref", None)
         old_enc = tuple(old_enc) if old_enc else None
 
+    objs = [(k, v) for k, v in sorted(doc.objects.items())
+            if not (old_enc is not None and k == old_enc)
+            and not _is_index_stream(v)]
+
+    if use_objstm is None:
+        use_objstm = (security is None and not keep_signatures
+                      and not getattr(doc, "encrypted", False)
+                      and isinstance(doc.root_ref, Ref))
+
+    storable = []
+    direct = []
+    for key, val in objs:
+        if use_objstm and key[1] == 0 and _objstm_eligible(val):
+            storable.append((key, val))
+        else:
+            direct.append((key, val))
+
     offsets = {}
-    for (num, gen), val in sorted(doc.objects.items()):
-        if old_enc is not None and (num, gen) == old_enc:
-            continue
+    for (num, gen), val in direct:
         offsets[(num, gen)] = len(out)
         out += b"%d %d obj\n" % (num, gen)
         seal = security is not None and (num, gen) != enc_key
         if isinstance(val, tuple) and len(val) == 2 and isinstance(val[0], dict):
             sdict, sdata = val
-            if seal:
+            raw_back = None
+            if not seal:
+                raws = getattr(doc, "_raw_streams", None)
+                rb = raws.get((num, gen)) if raws else None
+                if rb is not None and rb[2] == id(sdata):
+                    raw_back = rb
+            if raw_back is not None:
+                odict, oraw, _ = raw_back
+                sdict = dict(odict)
+                sdict["Length"] = len(oraw)
+                sdata = oraw
+            elif seal:
                 sdict, sdata = _encrypt_stream(sdict, sdata, security, num, gen)
+            else:
+                sdict, sdata = _flate_if_worth(sdict, sdata)
             serialize_value(sdict, out)
             out += b"\nstream\n"
             out += sdata
@@ -899,17 +1161,90 @@ def build_pdf(doc, extra_streams, out_path, security=None):
             serialize_value(val, out)
         out += b"\nendobj\n"
 
-    xref_pos = len(out)
-    count = doc.max_obj + 1
-    out += b"xref\n"
-    out += b"0 %d\n" % count
-    out += b"0000000000 65535 f \n"
-    for i in range(1, count):
-        off = offsets.get((i, 0))
-        if off is None:
-            out += b"0000000000 65535 f \n"
-        else:
-            out += b"%010d 00000 n \n" % off
+    in_stm = {}
+    next_num = doc.max_obj + 1
+    if use_objstm:
+        for i in range(0, len(storable), _OBJSTM_CHUNK):
+            batch = storable[i:i + _OBJSTM_CHUNK]
+            parts = []
+            pairs = []
+            pos = 0
+            for (onum, _gen), val in batch:
+                buf = bytearray()
+                serialize_value(val, buf)
+                body = bytes(buf)
+                pairs.append((onum, pos))
+                parts.append(body)
+                pos += len(body) + 1
+            head = (" ".join("%d %d" % p for p in pairs) + "\n").encode()
+            raw = head + b"\n".join(parts) + b"\n"
+            comp = zlib.compress(raw, 9)
+            stm_num = next_num
+            next_num += 1
+            offsets[(stm_num, 0)] = len(out)
+            out += b"%d 0 obj\n" % stm_num
+            sdict = {
+                "Type": Name("ObjStm"),
+                "N": len(batch),
+                "First": len(head),
+                "Filter": Name("FlateDecode"),
+                "Length": len(comp),
+            }
+            serialize_value(sdict, out)
+            out += b"\nstream\n"
+            out += comp
+            out += b"\nendstream\nendobj\n"
+            for idx, ((onum, _gen), _v) in enumerate(batch):
+                in_stm[onum] = (stm_num, idx)
+
+    if not use_objstm:
+        xref_pos = len(out)
+        count = doc.max_obj + 1
+        out += b"xref\n"
+        out += b"0 %d\n" % count
+        out += b"0000000000 65535 f \n"
+        for i in range(1, count):
+            off = offsets.get((i, 0))
+            if off is None:
+                out += b"0000000000 65535 f \n"
+            else:
+                out += b"%010d 00000 n \n" % off
+    else:
+        xref_num = next_num
+        next_num += 1
+        count = next_num
+        xref_pos = len(out)
+        offsets[(xref_num, 0)] = xref_pos
+        ent = bytearray()
+        ent += b"\x00" + (0).to_bytes(4, "big") + (65535).to_bytes(2, "big")
+        for i in range(1, count):
+            if i in in_stm:
+                sn, idx = in_stm[i]
+                ent += b"\x02" + sn.to_bytes(4, "big") + idx.to_bytes(2, "big")
+            elif (i, 0) in offsets:
+                ent += b"\x01" + offsets[(i, 0)].to_bytes(4, "big") + b"\x00\x00"
+            else:
+                ent += b"\x00" + (0).to_bytes(4, "big") + (0).to_bytes(2, "big")
+        comp = zlib.compress(bytes(ent), 9)
+        out += b"%d 0 obj\n" % xref_num
+        xdict = {
+            "Type": Name("XRef"),
+            "Size": count,
+            "W": [1, 4, 2],
+            "Filter": Name("FlateDecode"),
+            "Length": len(comp),
+            "Root": doc.root_ref,
+        }
+        if isinstance(doc.trailer.get("Info"), Ref):
+            xdict["Info"] = doc.trailer["Info"]
+        serialize_value(xdict, out)
+        out += b"\nstream\n"
+        out += comp
+        out += b"\nendstream\nendobj\n"
+        out += b"\nstartxref\n%d\n%%%%EOF\n" % xref_pos
+        with open(out_path, "wb") as fp:
+            fp.write(out)
+        return len(out)
 
     trailer = {
         "Size": count,
@@ -1424,6 +1759,7 @@ def embed_cid_font(doc, subset, ps_name="CJK-Subset", unicode_map=None):
         "Encoding": Name("Identity-H"),
         "DescendantFonts": [cid_font],
         "ToUnicode": tounicode,
+        PV_FONT_KEY: True,
     })
 
 def build_cjk_font(doc, chars, base_name="NotoSansSC"):
@@ -1442,6 +1778,105 @@ def build_cjk_font(doc, chars, base_name="NotoSansSC"):
             used[c] = g
     ref = embed_cid_font(doc, subset, ps_name=ps_name, unicode_map=used)
     return ref, subset
+
+def _page_width_pt(doc, page_ref):
+    mb = doc.inherited(page_ref, "MediaBox")
+    try:
+        w = float(mb[2]) - float(mb[0])
+    except (TypeError, ValueError, IndexError):
+        return 595.0
+    return w if w > 0 else 595.0
+
+def optimize_images(doc, max_dpi=150, budget=200_000_000, max_pixels=60_000_000):
+    pages = doc.page_refs()
+    show_w = {}
+    for pref in pages:
+        res = doc.resolve(doc.inherited(pref, "Resources"))
+        if not isinstance(res, dict):
+            continue
+        xo = doc.resolve(res.get("XObject"))
+        if not isinstance(xo, dict):
+            continue
+        pw = _page_width_pt(doc, pref)
+        for v in xo.values():
+            if isinstance(v, Ref):
+                k = tuple(v)
+                if pw > show_w.get(k, 0.0):
+                    show_w[k] = pw
+
+    stat = {"resampled": 0, "before": 0, "after": 0,
+            "skipped": [], "budget_hit": False}
+
+    for (num, gen), val in list(doc.objects.items()):
+        if not (isinstance(val, tuple) and len(val) == 2
+                and isinstance(val[0], dict)):
+            continue
+        d, data = val
+        if d.get("Subtype") != "Image":
+            continue
+        if d.get("ImageMask") is True or d.get("SMask") is not None:
+            continue
+        if d.get("BitsPerComponent") != 8:
+            continue
+        cs = d.get("ColorSpace")
+        comps = 1 if cs == "DeviceGray" else 3 if cs == "DeviceRGB" else 0
+        if not comps:
+            continue
+        try:
+            w, h = int(d.get("Width")), int(d.get("Height"))
+        except (TypeError, ValueError):
+            continue
+        if w <= 0 or h <= 0:
+            continue
+
+        if d.get("DecodeParms") is not None:
+            continue
+        filt = d.get("Filter")
+        if filt is None:
+            raw = data
+        elif filt == "FlateDecode":
+            try:
+                raw = zlib.decompress(data)
+            except zlib.error:
+                continue
+        else:
+            continue
+        if len(raw) < w * h * comps:
+            continue
+
+        pw = show_w.get((num, gen))
+        if not pw:
+            continue
+        dpi = w / (pw / 72.0)
+        if dpi <= max_dpi * 1.05:
+            continue
+        factor = int(round(dpi / max_dpi))
+        if factor < 2:
+            continue
+        nw, nh = max(1, w // factor), max(1, h // factor)
+        if nw * nh * comps > max_pixels:
+            continue
+
+        if stat["before"] + w * h > budget:
+            stat["budget_hit"] = True
+            break
+
+        new_raw, nw, nh = pdfimage.resample(raw, w, h, comps, factor)
+        comp = zlib.compress(new_raw, 6)
+        nd = dict(d)
+        nd["Width"] = nw
+        nd["Height"] = nh
+        nd["Filter"] = Name("FlateDecode")
+        nd.pop("DecodeParms", None)
+        nd["Length"] = len(comp)
+        doc.objects[(num, gen)] = (nd, comp)
+        getattr(doc, "_raw_streams", {}).pop((num, gen), None)
+
+        stat["resampled"] += 1
+        stat["before"] += len(raw)
+        stat["after"] += len(comp)
+
+    return stat
 
 def apply_edits(src_path, out_path, edits, image_dir=None, security=None):
     with open(src_path, "rb") as fp:
@@ -1499,6 +1934,52 @@ def apply_edits(src_path, out_path, edits, image_dir=None, security=None):
             continue
 
     refs = doc.page_refs()
+    obj_specs = [x for x in (edits.get("objects") or [])
+                 if (x.get("kind") or "").lower() == "object"]
+    object_stat = {"deleted": 0, "moved": 0, "replaced": 0, "skipped": []}
+    if obj_specs:
+        import pdfobjs
+        del_queue = {}
+        for spec in obj_specs:
+            try:
+                pno = int(spec.get("page", 1))
+            except (TypeError, ValueError):
+                continue
+            if not (1 <= pno <= len(refs)):
+                continue
+            pref = refs[pno - 1]
+            act = (spec.get("action") or "delete").lower()
+            try:
+                if act == "delete":
+                    dl = spec.get("indices") or [spec.get("index")]
+                    del_queue.setdefault(pno, []).extend(
+                        int(i) for i in dl if i is not None)
+                elif act == "move":
+                    pdfobjs.move_in(doc, pref, spec.get("index"),
+                                    _num(spec.get("dx")), _num(spec.get("dy")))
+                    object_stat["moved"] += 1
+                elif act == "replace":
+                    ref_img = _resolve_image(doc, spec, image_dir, {}, [])
+                    if ref_img is not None:
+                        pdfobjs.replace_in(doc, pref, spec.get("index"), ref_img)
+                        object_stat["replaced"] += 1
+            except (TypeError, ValueError) as exc:
+                object_stat["skipped"].append(str(exc)[:80].replace("\n", " "))
+        for pno, dl in del_queue.items():
+            try:
+                st = pdfobjs.delete_in(doc, refs[pno - 1], dl)
+                object_stat["deleted"] += st["deleted"]
+                object_stat["skipped"].extend(st["skipped"])
+            except (TypeError, ValueError) as exc:
+                object_stat["skipped"].append(str(exc)[:80].replace("\n", " "))
+
+        if del_queue and object_stat["deleted"] == 0 and object_stat["skipped"]:
+            raise ValueError("图形对象没有删掉：%s"
+                             % object_stat["skipped"][0])
+
+    refs = doc.page_refs()
+
+    edit_stripped = strip_own_edit_content(doc)
     per_page = {}
     for obj in edits.get("objects") or []:
         try:
@@ -1579,8 +2060,17 @@ def apply_edits(src_path, out_path, edits, image_dir=None, security=None):
     del_fields = edits.get("deleteFields") or []
     if new_fields or forms or del_fields:
         import pdf_form
+        strip_names = [f.get("name") for f in new_fields
+                       if isinstance(f, dict)] + list(del_fields)
+        strip_stat = pdf_form.strip_own_fields(doc, strip_names)
         if del_fields:
             delete_stat = pdf_form.delete_fields(doc, del_fields)
+            done = set(strip_stat.get("names") or [])
+            if done:
+                hit = [n for n in del_fields if n in done]
+                delete_stat["deleted"] = (delete_stat.get("deleted") or 0) + len(hit)
+                delete_stat["missing"] = [n for n in (delete_stat.get("missing") or [])
+                                          if n not in done]
         if new_fields:
             create_stat = pdf_form.create_fields(doc, new_fields)
             remap = {}
@@ -1593,10 +2083,29 @@ def apply_edits(src_path, out_path, edits, image_dir=None, security=None):
         if forms:
             form_stat = pdf_form.fill_form(doc, forms)
 
-    size = build_pdf(doc, extra_streams, out_path, security=security)
+    n_sig = count_signatures(doc)
+
+    opt_stat = None
+    opt_opt = edits.get("optimize") if isinstance(edits, dict) else None
+    if isinstance(opt_opt, dict) and opt_opt.get("enabled"):
+        try:
+            opt_dpi = int(opt_opt.get("dpi") or 150)
+        except (TypeError, ValueError):
+            opt_dpi = 150
+        opt_dpi = max(72, min(600, opt_dpi))
+        try:
+            opt_stat = optimize_images(doc, max_dpi=opt_dpi)
+        except Exception as exc:
+            opt_stat = {"error": "图片优化跳过：%s" % exc}
+
+    size = build_pdf(doc, extra_streams, out_path, security=security,
+                     mark_edit=True)
     return {
         "ok": True,
         "size": size,
+        "optimize": opt_stat,
+        "editStripped": edit_stripped,
+        "strippedSignatures": n_sig,
         "encrypted": bool(security),
         "forms": form_stat,
         "formCreate": create_stat,
@@ -1613,6 +2122,10 @@ def apply_edits(src_path, out_path, edits, image_dir=None, security=None):
         "cjk_glyphs": cjk_subset.num_glyphs if cjk_subset else 0,
         "cjk_chars": len(cjk_chars) if cjk_subset else 0,
         "cjk_missing": "".join(sorted(missing_cjk)),
+        "objects_deleted": object_stat["deleted"],
+        "objects_moved": object_stat["moved"],
+        "objects_replaced": object_stat["replaced"],
+        "objects_skipped": object_stat["skipped"],
     }
 
 def _original_indices(total, deleted):

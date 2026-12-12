@@ -1,3 +1,4 @@
+import glob
 import os
 import re
 import subprocess
@@ -8,12 +9,12 @@ STATIC = os.path.join(BASE, "static")
 FILES = ["geom.js", "core.js", "annot.js", "edit.js", "batch.js", "tabs.js",
          "update.js", "textedit.js", "input.js", "boxannot.js", "swatches.js",
          "formlayer.js", "formcreate.js", "autosave.js", "savepolicy.js",
-         "app.js"]
+         "natobj.js", "app.js"]
 
-NODE_CANDIDATES = [
-    r"C:\Users\zhangjiayang\.workbuddy\binaries\node\versions\22.22.2-3\node.exe",
-    "node",
-]
+NODE_CANDIDATES = sorted(
+    glob.glob(os.path.join(os.path.expanduser("~"), ".workbuddy", "binaries",
+                           "node", "versions", "*", "node.exe")),
+    reverse=True) + ["node"]
 
 BUILTIN = {
     'console','window','document','Math','JSON','Object','Array','String','Number',

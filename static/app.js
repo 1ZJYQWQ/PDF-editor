@@ -25,10 +25,16 @@ import {
   insertTableRow, insertImageFile, currentPdfBytes, replaceCount,
   isSelected, setSelection, toggleSelection, clearSelection, selectedObjects,
   objectBox, alignDeltas, distributeDeltas, applyDeltas, getLastEditTick,
-  commitEditHistory,
+  commitEditHistory, pageOrder, movePageTo, downloadServerFile,
 } from '/static/edit.js';
 import { beginInlineEdit, closeInlineEdit, isInlineEditing }
   from '/static/textedit.js';
+
+import {
+  natState, ensurePageObjects, paintPageNative, hitTestNative,
+  selectNative, clearNativeSelection, commitMove, previewMove,
+  resetNative, opFor, hideBar,
+} from '/static/natobj.js';
 
 import { dragDeltaToPdf, movedPosition, resizedRect, wrapText, paginateText } from '/static/geom.js';
 
@@ -224,6 +230,7 @@ const SHORTCUT_GROUPS = [
     items: [
       ['Ctrl + O', '打开文件'],
       ['Ctrl + S', '导出 PDF'],
+      ['优化导出…', '压缩大图，画质有损'],
       ['Ctrl + P', '打印'],
     ],
   },
@@ -235,6 +242,17 @@ const SHORTCUT_GROUPS = [
       ['Home / End', '第一页 / 最后一页'],
       ['空格', '自动滚动'],
       ['Ctrl + F', '搜索'],
+    ],
+  },
+
+  {
+    title: '页面管理（缩略图）',
+    items: [
+      ['拖动缩略图', '调整页面顺序，导出时生效'],
+      ['Ctrl + 点击', '加选 / 取消选一页'],
+      ['Shift + 点击', '从上次点到当前，选一段'],
+      ['选中后', '顶部出现「提取」按钮'],
+      ['选中 1 页后', '可换成另一份文件的页'],
     ],
   },
   {
@@ -478,6 +496,59 @@ async function stageLocalPdf(buf) {
   return null;
 }
 
+function bindDocxImport() {
+  if (!els.btnImportDocx || !els.docxPicker) return;
+  els.btnImportDocx.addEventListener('click', () => {
+
+    els.docxPicker.value = '';
+    els.docxPicker.click();
+  });
+  els.docxPicker.addEventListener('change', () => {
+    const f = els.docxPicker.files && els.docxPicker.files[0];
+    els.docxPicker.value = '';
+    if (f) importDocxFile(f);
+  });
+}
+
+async function importDocxFile(file) {
+  if (!/\.docx$/i.test(file.name)) {
+    toast(t('请选择 .docx 文件'), 2200);
+    return;
+  }
+  showLoading(t('正在把 Word 转成 PDF…'));
+  try {
+    const buf = await file.arrayBuffer();
+    const r = await fetch('/api/import-docx', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Filename': encodeURIComponent(file.name),
+      },
+      body: buf,
+    });
+    let j = null;
+    try { j = await r.json(); } catch (e) {  }
+    if (!r.ok || !j || !j.ok || !j.path) {
+      hideLoading();
+      toast((j && (j.error || j.msg)) || t('Word 转 PDF 失败'), 3200);
+      return;
+    }
+    hideLoading();
+    const name = file.name.replace(/\.docx$/i, '');
+
+    await loadPdfFromPath(j.path, name, null, true);
+    let msg = t('已转换：{n} 页', { n: j.pages || '?' });
+    if (j.missing) {
+      msg += t('（{n} 个字符缺字体）', { n: String(j.missing).length });
+    }
+    toast(msg, 2600);
+  } catch (e) {
+    hideLoading();
+    console.error(e);
+    toast(t('Word 转 PDF 失败：') + (e && e.message ? e.message : e), 3200);
+  }
+}
+
 async function loadPdfFromFile(file) {
   showLoading(t('正在读取本地文件…'));
   try {
@@ -643,6 +714,8 @@ async function fillTab(pdf, name, docId, path, noSource) {
 
   paraCache.clear();
   closeParaPop();
+
+  resetNative();
   state.pageCount = pdf.numPages;
   state.rotation = 0;
   state.searchHits = [];
@@ -675,12 +748,17 @@ async function fillTab(pdf, name, docId, path, noSource) {
   syncBlankPages();
   setupObserver();
 
+  clearThumbSel();
   buildThumbs();
   buildOutline();
 
   await loadAnnotations(state.docId);
 
   await loadEdits(state.docId);
+
+  applyPageOrder(true);
+  buildThumbs();
+
   resetAutosaveUI();
 
   await checkDraftRecovery();
@@ -903,6 +981,43 @@ function refreshChrome() {
   document.title = has ? state.fileName + t(' - PDF 查看器') : t('PDF 查看器');
 }
 
+function applyPageOrder(keepView) {
+  const box = els.pages;
+  if (!box) return;
+
+  let anchor = null;
+  if (keepView && els.viewer) {
+    const rec = state.pages[state.currentPage - 1];
+    if (rec && rec.wrap) {
+      anchor = { rec, d: rec.wrap.getBoundingClientRect().top -
+        els.viewer.getBoundingClientRect().top };
+    }
+  }
+
+  const seq = pageOrder();
+  const del = new Set(editState.pages.delete || []);
+
+  for (const orig of seq) {
+    const rec = state.pages[orig];
+    if (rec) box.appendChild(rec.wrap);
+  }
+
+  for (const b of [...box.querySelectorAll('.page.blank')]) box.appendChild(b);
+
+  for (const rec of state.pages) {
+    if (!rec || !rec.wrap) continue;
+    rec.wrap.classList.toggle('will-delete', del.has(rec.num - 1));
+  }
+
+  if (anchor) {
+    const v = els.viewer.getBoundingClientRect();
+    const d = anchor.rec.wrap.getBoundingClientRect().top - v.top;
+    els.viewer.scrollTop += d - anchor.d;
+
+    updateCurrentPage();
+  }
+}
+
 async function buildPages() {
   const container = els.pages;
   container.innerHTML = '';
@@ -938,6 +1053,7 @@ async function buildPages() {
     });
   }
   container.appendChild(frag);
+  applyPageOrder();
 }
 
 function syncBlankPages() {
@@ -987,7 +1103,14 @@ function syncBlankPages() {
   if (editState.on) repaintEdits();
 }
 
-document.addEventListener('pdf:pages-changed', syncBlankPages);
+document.addEventListener('pdf:pages-changed', () => {
+  syncBlankPages();
+  applyPageOrder(true);
+
+  const box = els.sideBody;
+  const top = box ? box.scrollTop : 0;
+  buildThumbs().then(() => { if (box) box.scrollTop = top; });
+});
 
 function setupObserver() {
   if (state.observer) state.observer.disconnect();
@@ -1095,6 +1218,8 @@ async function renderPage(rec) {
     paintPageAnnotations(rec);
 
     paintPageEdits(rec);
+
+    syncNativeLayer(rec);
 
     if (objBarId) {
       const sel = editState.objects.find(o => o.id === objBarId);
@@ -1369,15 +1494,23 @@ async function buildThumbs() {
   if (thumbObserver) thumbObserver.disconnect();
 
   const frag = document.createDocumentFragment();
-  for (let i = 1; i <= state.pageCount; i++) {
+
+  const seq = pageOrder();
+  seq.forEach((orig, pos) => {
+    const i = orig + 1;
     const btn = document.createElement('button');
     btn.className = 'thumb';
     btn.dataset.page = i;
+    btn.draggable = true;
+    btn.title = orig === pos
+      ? t('第 {n} 页', { n: pos + 1 })
+      : t('第 {n} 页（原第 {orig} 页）', { n: pos + 1, orig: i });
     btn.innerHTML = `<div class="thumb-img"><div class="thumb-ph"></div></div>
-                     <div class="thumb-num">${i}</div>`;
-    btn.addEventListener('click', () => goToPage(i));
+                     <div class="thumb-num">${pos + 1}</div>`;
+    btn.addEventListener('click', (ev) => onThumbClick(ev, i, pos));
+    bindThumbDrag(btn, i);
     frag.appendChild(btn);
-  }
+  });
   box.appendChild(frag);
 
   thumbObserver = new IntersectionObserver((entries) => {
@@ -1392,6 +1525,235 @@ async function buildThumbs() {
   }, { root: els.sideBody, rootMargin: '200px 0px' });
 
   for (const b of box.children) thumbObserver.observe(b);
+
+  syncThumbSel();
+}
+
+const thumbSel = new Set();
+let thumbAnchor = 0;
+let replaceCtx = null;
+
+function syncThumbSel() {
+  const bar = els.thumbSelBar;
+  if (els.thumbList) {
+    for (const b of els.thumbList.querySelectorAll('.thumb')) {
+      b.classList.toggle('sel', thumbSel.has(+b.dataset.page));
+    }
+  }
+  if (bar) bar.hidden = thumbSel.size === 0;
+
+  if (thumbSel.size !== 1 && replaceCtx) resetReplace();
+  if (els.thumbReplace) els.thumbReplace.hidden = thumbSel.size !== 1;
+  if (els.thumbSelCount) {
+    els.thumbSelCount.textContent = t('已选 {n} 页', { n: thumbSel.size });
+  }
+}
+
+function clearThumbSel() {
+  if (!thumbSel.size) return;
+  thumbSel.clear();
+  syncThumbSel();
+}
+
+function onThumbClick(ev, pageNum, pos) {
+  if (ev.ctrlKey || ev.metaKey) {
+    if (thumbSel.has(pageNum)) thumbSel.delete(pageNum);
+    else thumbSel.add(pageNum);
+    thumbAnchor = pos;
+    syncThumbSel();
+    return;
+  }
+  if (ev.shiftKey && thumbAnchor) {
+    const seq = pageOrder();
+    const a = Math.min(thumbAnchor, pos);
+    const b = Math.max(thumbAnchor, pos);
+    for (let k = a; k <= b; k += 1) {
+      if (seq[k] !== undefined) thumbSel.add(seq[k] + 1);
+    }
+    syncThumbSel();
+    return;
+  }
+  clearThumbSel();
+  thumbAnchor = pos;
+  goToPage(pageNum);
+}
+
+async function extractSelected() {
+  if (!thumbSel.size) return;
+  const seq = pageOrder();
+  const picked = [...thumbSel]
+    .map(orig => seq.indexOf(orig - 1) + 1)
+    .filter(n => n > 0)
+    .sort((a, b) => a - b);
+  if (!picked.length) return;
+
+  const r = await exportPdf({ range: picked.join(','), keepSource: true });
+  if (r && r.ok) {
+    clearThumbSel();
+    toast(t('已提取 {n} 页：{name}', { n: picked.length, name: r.name }), 6000, 'ok');
+  }
+}
+
+function resetReplace() {
+  replaceCtx = null;
+  if (els.thumbReplaceBox) els.thumbReplaceBox.hidden = true;
+  if (els.thumbReplace) els.thumbReplace.hidden = false;
+  if (els.thumbExtract) els.thumbExtract.hidden = false;
+}
+
+function startReplace() {
+  if (thumbSel.size !== 1) {
+    toast(t('替换页要先选中一页（不多不少）'), 2400, 'warn');
+    return;
+  }
+  if (!state.filePath) {
+    toast(t('请先打开一个文档'), 1600);
+    return;
+  }
+  const inp = els.thumbReplaceFile;
+  if (!inp) return;
+  inp.value = '';
+  inp.click();
+}
+
+async function onReplaceFilePicked() {
+  const inp = els.thumbReplaceFile;
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return;
+
+  let total = 0;
+  let buf = null;
+  try {
+    buf = await file.arrayBuffer();
+
+    const task = pdfjsLib.getDocument({ data: buf.slice(0) });
+    const doc = await task.promise;
+    total = doc.numPages;
+    doc.destroy();
+  } catch (e) {
+    toast(t('这份文件打不开：{msg}', { msg: e.message || String(e) }), 4000, 'err');
+    return;
+  }
+  if (!total) {
+    toast(t('这份文件里没有页面'), 2400, 'err');
+    return;
+  }
+
+  const srcPath = await stageLocalPdf(buf);
+  if (!srcPath) {
+    toast(t('这份文件没能存到本地暂存区，替换做不了'), 3600, 'err');
+    return;
+  }
+
+  replaceCtx = { srcPath, total };
+  if (els.thumbReplaceHint) {
+
+    els.thumbReplaceHint.textContent = total === 1
+      ? t('这份文件只有 1 页')
+      : t('这份文件共 {n} 页', { n: total });
+  }
+  if (els.thumbReplacePick) els.thumbReplacePick.hidden = total === 1;
+  if (els.thumbReplacePage) {
+    els.thumbReplacePage.value = '1';
+    els.thumbReplacePage.max = String(total);
+  }
+  if (els.thumbReplaceBox) els.thumbReplaceBox.hidden = false;
+  if (els.thumbReplace) els.thumbReplace.hidden = true;
+  if (els.thumbExtract) els.thumbExtract.hidden = true;
+  if (els.thumbReplacePage) els.thumbReplacePage.focus();
+}
+
+async function doReplace() {
+  if (!replaceCtx || thumbSel.size !== 1) return;
+  const target = [...thumbSel][0];
+  const seq = pageOrder();
+  const at = seq.indexOf(target - 1) + 1;
+
+  const n = parseInt(els.thumbReplacePage && els.thumbReplacePage.value, 10);
+  if (!(n >= 1 && n <= replaceCtx.total)) {
+    toast(t('页码要在 1 到 {n} 之间', { n: replaceCtx.total }), 2400, 'warn');
+    return;
+  }
+
+  if (els.thumbReplaceGo) {
+    els.thumbReplaceGo.disabled = true;
+    els.thumbReplaceGo.textContent = t('替换中…');
+  }
+  try {
+
+    const out = await exportPdf({ keepSource: true, silent: true });
+    if (!out || !out.ok) throw new Error(t('先导出一份带编辑的副本失败'));
+
+    const r = await api('/api/replace_page', {
+      method: 'POST',
+      body: {
+        path: out.outPath,
+        page: at,
+        srcPath: replaceCtx.srcPath,
+        srcPage: n,
+        name: state.fileName,
+      },
+    });
+    if (!r || !r.ok) throw new Error((r && r.error) || t('替换失败'));
+
+    resetReplace();
+    clearThumbSel();
+    toast(t('已替换第 {at} 页：{name}', { at, name: r.name }), 8000, 'ok');
+
+    downloadServerFile(r.path, r.name);
+  } catch (e) {
+    toast(e.message || t('替换失败'), 4200, 'err');
+  } finally {
+    if (els.thumbReplaceGo) {
+      els.thumbReplaceGo.disabled = false;
+      els.thumbReplaceGo.textContent = t('替换');
+    }
+  }
+}
+
+let dragFromPage = 0;
+
+function clearDropMarks() {
+  for (const x of els.thumbList.querySelectorAll('.drop-target')) {
+    x.classList.remove('drop-target');
+  }
+}
+
+function bindThumbDrag(btn, pageNum) {
+  btn.addEventListener('dragstart', (e) => {
+    dragFromPage = pageNum;
+    e.dataTransfer.effectAllowed = 'move';
+
+    e.dataTransfer.setData('text/plain', String(pageNum));
+    btn.classList.add('dragging');
+  });
+
+  btn.addEventListener('dragend', () => {
+    dragFromPage = 0;
+    btn.classList.remove('dragging');
+    clearDropMarks();
+  });
+
+  btn.addEventListener('dragover', (e) => {
+    if (!dragFromPage) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (!btn.classList.contains('drop-target')) {
+      clearDropMarks();
+      btn.classList.add('drop-target');
+    }
+  });
+
+  btn.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const from = dragFromPage;
+    dragFromPage = 0;
+    btn.classList.remove('drop-target');
+    if (!from || from === pageNum) return;
+
+    movePageTo(from - 1, pageNum - 1);
+    toast(t('已调整页面顺序，导出时生效'), 1800);
+  });
 }
 
 const thumbCache = new Map();
@@ -1960,6 +2322,8 @@ function finishMenuAction() {
 let dragState = null;
 let moveState = null;
 let resizeState = null;
+
+let nativeMove = null;
 let textPopInfo = null;
 let objBarId = null;
 
@@ -2135,6 +2499,30 @@ function onEditDoubleClick(e) {
   }
 }
 
+function syncNativeLayer(rec) {
+  const on = editState.on && editState.tool === 'select';
+  natState.on = on;
+  if (!on) { paintPageNative(rec); return; }
+  ensurePageObjects(rec.num).then(() => {
+
+    if (rec.rendered && editState.on && editState.tool === 'select') {
+      paintPageNative(rec);
+    }
+  });
+}
+
+function repaintNativeLayers() {
+  natState.on = editState.on && editState.tool === 'select';
+
+  if (!natState.on && natState.sel) clearNativeSelection();
+  for (const rec of state.pages) {
+    if (!rec.rendered) continue;
+    if (!natState.on) { paintPageNative(rec); continue; }
+
+    ensurePageObjects(rec.num).then(() => paintPageNative(rec));
+  }
+}
+
 function onEditMouseDown(e) {
   if (!editState.on || !editState.tool) return;
   if (e.button !== 0) return;
@@ -2192,6 +2580,27 @@ function onEditMouseDown(e) {
     }
 
     if (!obj) {
+
+      const nat = hitTestNative(rec, e.clientX, e.clientY);
+      if (nat) {
+        e.preventDefault();
+        clearSelection();
+        clearFieldSelection();
+        hideObjBar();
+        repaintEdits();
+        selectNative(rec, nat);
+        const op = opFor(rec.num, nat.index);
+        nativeMove = {
+          rec,
+          obj: nat,
+          startX: e.clientX,
+          startY: e.clientY,
+          moved: false,
+
+          locked: !!(op && op.action === 'delete') || nat.movable === false,
+        };
+        return;
+      }
       clearSelection();
       clearFieldSelection();
       repaintEdits();
@@ -2274,6 +2683,20 @@ function dragMoveObject(e) {
   }
 }
 
+function dragNativeObject(e) {
+  const st = nativeMove;
+  if (st.locked) return;
+  const dx = e.clientX - st.startX;
+  const dy = e.clientY - st.startY;
+  if (!st.moved) {
+    if (Math.abs(dx) < MOVE_THRESHOLD && Math.abs(dy) < MOVE_THRESHOLD) return;
+    st.moved = true;
+    hideBar();
+    document.body.classList.add('dragging-edit');
+  }
+  previewMove(st.rec, st.obj.index, dx, dy);
+}
+
 function dragResizeObject(e) {
   const st = resizeState;
   const dxs = e.clientX - st.startX;
@@ -2285,6 +2708,7 @@ function dragResizeObject(e) {
 }
 
 function onEditMouseMove(e) {
+  if (nativeMove) { dragNativeObject(e); return; }
   if (marquee) { updateMarquee(e); return; }
   if (resizeState) { dragResizeObject(e); return; }
   if (moveState) { dragMoveObject(e); return; }
@@ -2320,6 +2744,21 @@ function onEditMouseMove(e) {
 }
 
 function onEditMouseUp(e) {
+
+  if (nativeMove) {
+    const st = nativeMove;
+    nativeMove = null;
+    document.body.classList.remove('dragging-edit');
+    if (st.moved && !st.locked) {
+      const op = commitMove(st.rec, st.obj, e.clientX - st.startX, e.clientY - st.startY);
+      paintPageNative(st.rec);
+      selectNative(st.rec, st.obj);
+      if (op) toast(t('已移动'), 900);
+    } else {
+      selectNative(st.rec, st.obj);
+    }
+    return;
+  }
   if (marquee) { finishMarquee(e); return; }
 
   if (resizeState) {
@@ -2727,15 +3166,20 @@ async function applyStagePreview(res) {
   }
   hideLoading();
 
-  let msg = t('已更新预览');
+  const repaired = res.mode === 'repair';
+  let msg = repaired ? t('已替换文字（版面未动）') : t('已更新预览');
   if (res.linesBefore != null && res.linesAfter != null &&
       res.linesBefore !== res.linesAfter) {
     msg += t('（{linesBefore} 行 → {linesAfter} 行）', { linesBefore: res.linesBefore, linesAfter: res.linesAfter });
   }
   if (res.pages > 1) msg += t('，跨 {pages} 页续排', { pages: res.pages });
   if (res.newPages > 0) msg += t('，新增 {newPages} 页', { newPages: res.newPages });
+  if (!repaired) {
 
-  const staleRedact = redactCount();
+    msg += t('　（这段改动较大，已重排）');
+  }
+
+  const staleRedact = repaired ? 0 : redactCount();
   if (staleRedact > 0) {
     msg += t('　⚠ 版面已变，之前画的 {staleRedact} 处涂黑框请重画', { staleRedact });
   }
@@ -2744,6 +3188,8 @@ async function applyStagePreview(res) {
 
     msg += t('　⚠ 这些字用了替代字体，字形会与原文不同：{fallback}', { fallback: res.fallback });
     toast(msg, 9000);
+  } else if (repaired) {
+    toast(msg + t('。满意就点顶部「保存为 PDF」'), 2400);
   } else {
     toast(msg + t('。满意就点顶部「保存为 PDF」'), 3600);
   }
@@ -3678,6 +4124,8 @@ function bindToolbar() {
   window.addEventListener('mousemove', onEditMouseMove);
   window.addEventListener('mouseup', onEditMouseUp);
 
+  document.addEventListener('pdf:edit-repaint', repaintNativeLayers);
+
   if (els.tipOk) els.tipOk.addEventListener('click', confirmTextPop);
   if (els.tipCancel) els.tipCancel.addEventListener('click', closeTextPop);
   if (els.tipText) {
@@ -3890,6 +4338,17 @@ function bindToolbar() {
   els.zoomSelect.addEventListener('change', () => applyScale(els.zoomSelect.value));
 
   els.btnRotate.addEventListener('click', rotate);
+
+  if (els.thumbExtract) els.thumbExtract.addEventListener('click', extractSelected);
+  if (els.thumbSelClear) els.thumbSelClear.addEventListener('click', () => {
+    resetReplace();
+    clearThumbSel();
+  });
+  if (els.thumbReplace) els.thumbReplace.addEventListener('click', startReplace);
+  if (els.thumbReplaceFile) {
+    els.thumbReplaceFile.addEventListener('change', onReplaceFilePicked);
+  }
+  if (els.thumbReplaceGo) els.thumbReplaceGo.addEventListener('click', doReplace);
   els.btnDark.addEventListener('click', toggleInvert);
   els.btnFitWidth.addEventListener('click', () => {
     applyScale('width');
@@ -3902,6 +4361,8 @@ function bindToolbar() {
       exportPdf();
     });
   }
+
+  bindDocxImport();
 
   els.btnPrint.addEventListener('click', () => {
     if (!state.pdf) return;
@@ -4166,9 +4627,12 @@ function bindToolbar() {
       case 'b': case 'B': toggleBookmark(); break;
       case '2': applyViewMode(state.viewMode === 'double' ? 'single' : 'double'); break;
       case 's': case 'S': els.btnSidebar.click(); break;
-      case 'h': case 'H':
+      case 'h': case 'H': {
+
+        if (editState.on || getSelectedField() || isFieldPlacing()) break;
         goHome();
         break;
+      }
     }
   });
 
@@ -4205,6 +4669,9 @@ function cacheAllEls() {
   cacheEls([
     'viewer', 'pages', 'loading', 'loadingText', 'toast', 'sidebar',
     'thumbList', 'outlineList', 'panelThumbs', 'panelOutline',
+    'thumbSelBar', 'thumbSelCount', 'thumbExtract', 'thumbSelClear',
+    'thumbReplace', 'thumbReplaceBox', 'thumbReplaceHint',
+    'thumbReplacePage', 'thumbReplaceGo', 'thumbReplaceFile', 'thumbReplacePick',
     'btnSidebar', 'btnHome', 'navGroup', 'navSep', 'btnFirst', 'btnPrev',
     'pageInput', 'pageTotal', 'btnNext', 'btnLast',
     'zoomGroup', 'zoomSep', 'btnZoomOut', 'zoomSelect', 'btnZoomIn',
@@ -4230,6 +4697,8 @@ function cacheAllEls() {
     'btnEncExportTop', 'btnEncExportPdf', 'encMask', 'encUser', 'encOwner',
     'encAlgo', 'encPrint', 'encCopy', 'encModify', 'encErr', 'encOk', 'encCancel',
 
+    'btnOptExportPdf', 'optMask', 'optImages', 'optDpi', 'optOk', 'optCancel',
+
     'viewGroup', 'btnViewSingle', 'btnViewDouble', 'btnScrollPlay',
     'btnBookmark',
     'panelAnnots', 'annotList', 'annotFilter', 'annotCount',
@@ -4242,6 +4711,7 @@ function cacheAllEls() {
     'editGroup', 'editSep', 'btnEditMode', 'editPalette', 'editColor',
     'sidePanel', 'sideClose', 'sideTitle',
     'editColorValue', 'btnEditUndo', 'btnEditRedo', 'btnEditClear', 'btnExportPdf',
+    'btnExportDocx', 'btnImportDocx', 'docxPicker',
     'chkKeepRatio',
     'editSaveHint', 'pagePanel', 'pageListBody',
     'textPop', 'tipText', 'tipSize', 'tipCancel', 'tipOk',
@@ -4251,6 +4721,7 @@ function cacheAllEls() {
     'obDistributeH', 'obDistributeV',
 
     'btnRedactPdf', 'redactCount', 'redactConfirm', 'redactConfirmStats',
+    'sigLossConfirm', 'sigLossCount', 'sigLossOk', 'sigLossCancel',
     'redactCancel', 'redactOk',
 
     'btnReplacePdf', 'replaceCount', 'replaceTextPop', 'replaceText',

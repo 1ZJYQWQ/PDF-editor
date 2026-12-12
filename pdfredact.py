@@ -26,19 +26,24 @@ IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 class GlyphBox:
 
     __slots__ = ("x0", "y0", "x1", "y1", "op_index", "char_index", "code",
-                 "font_alias", "font_size")
+                 "font_alias", "font_size", "tag", "link", "mc_id", "mc_tag")
 
     def __init__(self, x0, y0, x1, y1, op_index=-1, char_index=0, code=-1,
-                 font_alias="", font_size=12.0):
+                 font_alias="", font_size=12.0, tag=None, mc_id=-1,
+                 mc_tag=""):
         self.x0 = min(x0, x1)
         self.x1 = max(x0, x1)
         self.y0 = min(y0, y1)
         self.y1 = max(y0, y1)
+        self.link = ""
         self.op_index = op_index
         self.char_index = char_index
         self.code = code
         self.font_alias = font_alias
         self.font_size = font_size
+        self.tag = tag
+        self.mc_id = mc_id
+        self.mc_tag = mc_tag
 
     def intersects(self, rect):
         rx0, ry0, rx1, ry1 = rect
@@ -49,6 +54,77 @@ class GlyphBox:
         return (f"GlyphBox({self.x0:.1f},{self.y0:.1f} - "
                 f"{self.x1:.1f},{self.y1:.1f})")
 
+_GLYPH_NAMES = {
+    "space": " ", "exclam": "!", "quotedbl": '"', "numbersign": "#",
+    "dollar": "$", "percent": "%", "ampersand": "&", "quotesingle": "'",
+    "parenleft": "(", "parenright": ")", "asterisk": "*", "plus": "+",
+    "comma": ",", "hyphen": "-", "period": ".", "slash": "/",
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+    "colon": ":", "semicolon": ";", "less": "<", "equal": "=",
+    "greater": ">", "question": "?", "at": "@",
+    "bracketleft": "[", "backslash": "\\", "bracketright": "]",
+    "asciicircum": "^", "underscore": "_", "grave": "`",
+    "braceleft": "{", "bar": "|", "braceright": "}", "asciitilde": "~",
+    "quoteleft": "\u2018", "quoteright": "\u2019",
+    "quotedblleft": "\u201c", "quotedblright": "\u201d",
+    "quotesinglbase": "\u201a", "quotedblbase": "\u201e",
+    "endash": "\u2013", "emdash": "\u2014", "ellipsis": "\u2026",
+    "bullet": "\u2022", "periodcentered": "\u00b7",
+    "dagger": "\u2020", "daggerdbl": "\u2021", "perthousand": "\u2030",
+    "guillemotleft": "\u00ab", "guillemotright": "\u00bb",
+    "guilsinglleft": "\u2039", "guilsinglright": "\u203a",
+    "degree": "\u00b0", "section": "\u00a7", "paragraph": "\u00b6",
+    "trademark": "\u2122", "copyright": "\u00a9", "registered": "\u00ae",
+    "nbspace": "\u00a0", "minus": "\u2212", "multiply": "\u00d7",
+    "divide": "\u00f7", "plusminus": "\u00b1", "mu": "\u00b5",
+    "sterling": "\u00a3", "yen": "\u00a5", "Euro": "\u20ac",
+    "cent": "\u00a2", "currency": "\u00a4", "brokenbar": "\u00a6",
+    "florin": "\u0192", "logicalnot": "\u00ac", "macron": "\u00af",
+    "acute": "\u00b4", "cedilla": "\u00b8", "dieresis": "\u00a8",
+    "ordfeminine": "\u00aa", "ordmasculine": "\u00ba",
+    "germandbls": "\u00df", "ae": "\u00e6", "AE": "\u00c6",
+    "oslash": "\u00f8", "Oslash": "\u00d8", "dotlessi": "\u0131",
+    "fi": "fi", "fl": "fl", "ff": "ff", "ffi": "ffi", "ffl": "ffl",
+}
+
+def _glyph_name_to_char(nm):
+    if not nm:
+        return ""
+    nm = str(nm)
+    if nm.startswith("/"):
+        nm = nm[1:]
+    if "." in nm:
+        nm = nm.split(".", 1)[0]
+    if not nm:
+        return ""
+
+    low = nm.lower()
+    if low.startswith("uni") and 7 <= len(nm) <= 11:
+        try:
+            return chr(int(nm[3:7], 16))
+        except (ValueError, OverflowError):
+            return ""
+    if low.startswith("u") and 5 <= len(nm) <= 7:
+        try:
+            return chr(int(nm[1:], 16))
+        except (ValueError, OverflowError):
+            return ""
+
+    if nm in _GLYPH_NAMES:
+        return _GLYPH_NAMES[nm]
+    if len(nm) == 1:
+        return nm
+    return ""
+
+def _plausible_codepoint(c):
+    return (0x20 <= c <= 0x7E or
+            0xA0 <= c <= 0xFF or
+            0x2000 <= c <= 0x206F or
+            0x3000 <= c <= 0x303F or
+            0x4E00 <= c <= 0x9FFF or
+            0xFF00 <= c <= 0xFFEF)
+
 class FontInfo:
 
     def __init__(self, doc, font_dict):
@@ -58,6 +134,9 @@ class FontInfo:
         self.is_cid = False
         self.code_bytes = 1
         self.to_unicode = {}
+        self.diffs = {}
+        self.enc_name = ""
+        self.identity_unicode = False
         self._resolve(doc, font_dict)
 
     def _resolve(self, doc, fd):
@@ -76,6 +155,7 @@ class FontInfo:
             self.code_bytes = 2
 
         self._resolve_tounicode(doc, fd)
+        self._resolve_encoding(doc, fd)
 
         dw = fd.get("DW")
         if isinstance(dw, (int, float)):
@@ -204,15 +284,88 @@ class FontInfo:
             return
         self.to_unicode = self._parse_tounicode(text)
 
+    def _resolve_encoding(self, doc, fd):
+        enc = doc.resolve(fd.get("Encoding"))
+        if isinstance(enc, Name):
+            self.enc_name = str(enc)
+            return
+        if not isinstance(enc, dict):
+            return
+        base = enc.get("BaseEncoding")
+        if isinstance(base, Name):
+            self.enc_name = str(base)
+        arr = doc.resolve(enc.get("Differences"))
+        if not isinstance(arr, list):
+            return
+        code = 0
+        for item in arr:
+            item = doc.resolve(item)
+            if isinstance(item, (int, float)):
+                code = int(item)
+            elif isinstance(item, Name):
+                self.diffs[code] = str(item)
+                code += 1
+
+    def adopt_identity(self, codes):
+        if self.to_unicode or self.diffs or not self.is_cid or not codes:
+            return False
+        uniq = {int(c) for c in codes if c}
+        if not uniq:
+            return False
+
+        han = sum(1 for c in uniq if 0x3400 <= c <= 0x9FFF)
+        if han >= 2:
+            bad = sum(1 for c in uniq if not _plausible_codepoint(c))
+            if bad <= len(uniq) * 0.5:
+                self.identity_unicode = True
+                return True
+            return False
+
+        if len(uniq) < 8:
+            return False
+        ok = sum(1 for c in uniq if _plausible_codepoint(c))
+        if ok < len(uniq) * 0.8:
+            return False
+        if sum(1 for c in uniq if c < 0x20) > len(uniq) * 0.1:
+            return False
+        self.identity_unicode = True
+        return True
+
+    def _simple_char(self, code):
+        b = bytes([code & 0xFF])
+        codec = "mac_roman" if "MacRoman" in self.enc_name else "cp1252"
+        try:
+            return b.decode(codec)
+        except (UnicodeDecodeError, LookupError):
+            pass
+        try:
+            return b.decode("latin-1")
+        except UnicodeDecodeError:
+            return ""
+
     def text_of(self, codes):
         if self.to_unicode:
             return "".join(self.to_unicode.get(c, "") for c in codes)
+
+        if self.diffs:
+            hit = [c for c in codes if c in self.diffs]
+            if hit:
+                out = []
+                for c in codes:
+                    if c in self.diffs:
+                        out.append(_glyph_name_to_char(self.diffs[c]))
+                    elif self.code_bytes == 1:
+                        out.append(self._simple_char(c))
+                    else:
+                        out.append("")
+                return "".join(out)
+
         if self.code_bytes == 1:
-            try:
-                return bytes(c & 0xFF for c in codes).decode(
-                    "cp1252", "replace")
-            except (ValueError, LookupError):
-                return ""
+            return "".join(self._simple_char(c) for c in codes)
+
+        if self.is_cid and self.identity_unicode:
+            return "".join(chr(c) if _plausible_codepoint(c) else ""
+                           for c in codes)
         return ""
 
     def width_of(self, code):
@@ -229,14 +382,24 @@ class FontInfo:
                 return float(table.get(ch, self.missing_width))
         return self.missing_width
 
+_MAX_XOBJ_DEPTH = 8
+
 class ContentStreamInterpreter:
 
-    def __init__(self, doc, resources):
+    def __init__(self, doc, resources, tag=None, depth=0):
         self.doc = doc
         self.resources = resources if isinstance(resources, dict) else {}
         self.fonts = {}
         self.glyphs = []
         self.ops = []
+        self.tag = tag
+        self.depth = depth
+        self.xobjs = {}
+        self.mcid_stack = []
+        self.objects = []
+        self._q_open = []
+        self._path_start = None
+        self._path_box = None
 
     def font(self, alias):
         if alias in self.fonts:
@@ -249,10 +412,10 @@ class ContentStreamInterpreter:
         self.fonts[alias] = info
         return info
 
-    def run(self, data):
+    def run(self, data, gs0=None):
         tokens = tokenize(data)
         operand_stack = []
-        gs = _GraphState()
+        gs = gs0 if gs0 is not None else _GraphState()
 
         i = 0
         n = len(tokens)
@@ -296,12 +459,31 @@ class ContentStreamInterpreter:
         return self.ops
 
     def _exec(self, gs, op, stack, op_index):
-        if op == "q":
-            gs.push()
+        if op in ("BDC", "BMC"):
+            name, mcid = "", -1
+            for v in stack:
+                if isinstance(v, Name):
+                    name = str(v)
+                elif isinstance(v, dict):
+                    got = v.get("MCID")
+                    if isinstance(got, (int, float)):
+                        mcid = int(got)
+            self.mcid_stack.append((name, mcid))
             return
 
+        if op == "EMC":
+            if self.mcid_stack:
+                self.mcid_stack.pop()
+            return
+
+        if op == "q":
+            gs.push()
+            self._q_open.append(op_index)
+            return
         if op == "Q":
             gs.pop()
+            if self._q_open:
+                self._q_open.pop()
             return
 
         if op == "cm":
@@ -380,17 +562,183 @@ class ContentStreamInterpreter:
             gs.tm = tuple(gs.tlm)
             return
 
+        if op == "Do":
+            if stack and isinstance(stack[-1], Name):
+                alias = str(stack[-1])
+                self._note_xobject(gs, alias, op_index)
+                self._do_xobject(gs, alias, op_index)
+            return
+
         if op in ("Tj", "TJ", "'", '"'):
             if op in ("'", '"'):
                 if op == '"' and len(stack) >= 3:
-                    aw, ac = _pop_nums(stack, 2)
-                    gs.word_space, gs.char_space = aw, ac
+                    aw = stack[-3] if isinstance(stack[-3], (int, float)) else 0.0
+                    ac = stack[-2] if isinstance(stack[-2], (int, float)) else 0.0
+                    gs.word_space = float(aw)
+                    gs.char_space = float(ac)
                 gs.tlm = mat_mul((1, 0, 0, 1, 0, -gs.leading), gs.tlm)
                 gs.tm = tuple(gs.tlm)
 
             operand = stack[-1] if stack else b"()"
             self._show_text(gs, operand, op_index)
             return
+
+        if op in ("m", "l"):
+            if len(stack) >= 2:
+                px, py = _pop_nums(stack, 2)
+                self._path_point(gs, px, py, op_index)
+            return
+
+        if op in ("c", "v", "y"):
+            cnt = 6 if op == "c" else 4
+            if len(stack) >= cnt:
+                vals = _pop_nums(stack, cnt)
+                for k in range(0, cnt, 2):
+                    self._path_point(gs, vals[k], vals[k + 1], op_index)
+            return
+
+        if op == "re":
+            if len(stack) >= 4:
+                rx, ry, rw, rh = _pop_nums(stack, 4)
+                for px, py in ((rx, ry), (rx + rw, ry),
+                               (rx, ry + rh), (rx + rw, ry + rh)):
+                    self._path_point(gs, px, py, op_index)
+            return
+
+        if op in ("S", "s", "f", "F", "f*", "B", "B*", "b", "b*"):
+            self._close_path(op_index, painted=True)
+            return
+
+        if op == "n":
+            self._close_path(op_index, painted=False)
+            return
+
+    def _do_xobject(self, gs, alias, op_index):
+        if self.depth >= _MAX_XOBJ_DEPTH:
+            return
+
+        xobjs = self.resources.get("XObject") if isinstance(self.resources, dict) else None
+        if not isinstance(xobjs, dict):
+            return
+        ref = xobjs.get(alias)
+        if ref is None:
+            return
+
+        raw = self.doc.resolve(ref)
+        if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[0], dict):
+            xd = raw[0]
+        elif isinstance(raw, dict):
+            xd = raw
+        else:
+            return
+        if str(xd.get("Subtype")) != "Form":
+            return
+
+        data = b""
+        if isinstance(ref, Ref):
+            try:
+                data = self.doc.stream_data(ref) or b""
+            except Exception:
+                data = b""
+        if not data and isinstance(raw, tuple):
+            data = raw[1]
+        if not data:
+            return
+
+        sub_gs = _GraphState()
+        sub_gs.ctm = gs.ctm
+        sub_gs.font_size = gs.font_size
+        mat = self.doc.resolve(xd.get("Matrix"))
+        if isinstance(mat, list) and len(mat) == 6:
+            try:
+                m = tuple(float(self.doc.resolve(v)) for v in mat)
+                sub_gs.ctm = mat_mul(m, gs.ctm)
+            except (TypeError, ValueError):
+                pass
+
+        xres = self.doc.resolve(xd.get("Resources"))
+        if not isinstance(xres, dict):
+            xres = self.resources
+
+        tag = tuple(ref) if isinstance(ref, Ref) else None
+        sub = ContentStreamInterpreter(
+            self.doc, xres, tag=tag, depth=self.depth + 1)
+        sub.run(data, sub_gs)
+        self.glyphs.extend(sub.glyphs)
+        self.xobjs[tag] = {"ref": ref, "data": data, "resources": xres}
+        self.xobjs.update(sub.xobjs)
+
+    def _path_point(self, gs, x, y, op_index):
+        px, py = mat_apply(gs.ctm, x, y)
+        if self._path_box is None:
+            self._path_start = op_index
+            self._path_box = [px, py, px, py]
+        else:
+            b = self._path_box
+            b[0] = min(b[0], px)
+            b[1] = min(b[1], py)
+            b[2] = max(b[2], px)
+            b[3] = max(b[3], py)
+
+    def _close_path(self, op_index, painted):
+        box = self._path_box
+        if painted and box is not None:
+            self.objects.append({
+                "kind": "path",
+                "op_index": op_index,
+                "start": self._path_start,
+                "q_index": self._q_open[-1] if self._q_open else None,
+                "bbox": tuple(round(v, 2) for v in box),
+                "name": "",
+            })
+        self._path_start = None
+        self._path_box = None
+
+    def _note_xobject(self, gs, name, op_index):
+        xobjs = self.doc.resolve(self.resources.get("XObject"))
+        ref = xobjs.get(name) if isinstance(xobjs, dict) else None
+        obj = self.doc.resolve(ref) if ref is not None else None
+        if isinstance(obj, (list, tuple)) and len(obj) == 2 and \
+                isinstance(obj[0], dict):
+            obj = obj[0]
+        sub = ""
+        if isinstance(obj, dict):
+            got = obj.get("Subtype")
+            if isinstance(got, bytes):
+                got = got.decode("latin-1")
+            sub = str(self.doc.resolve(got) or "")
+        if sub not in ("Image", "Form"):
+            return
+
+        if sub == "Image":
+            corners = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
+        else:
+            bb = self.doc.resolve(obj.get("BBox"))
+            if isinstance(bb, (list, tuple)) and len(bb) == 4:
+                vals = []
+                for v in bb:
+                    v = self.doc.resolve(v)
+                    try:
+                        vals.append(float(v))
+                    except (TypeError, ValueError):
+                        vals.append(0.0)
+                x0, y0, x1, y1 = vals
+            else:
+                x0, y0, x1, y1 = 0.0, 0.0, 1.0, 1.0
+            corners = ((x0, y0), (x1, y0), (x0, y1), (x1, y1))
+
+        pts = [mat_apply(gs.ctm, x, y) for x, y in corners]
+        self.objects.append({
+            "kind": "image" if sub == "Image" else "form",
+            "op_index": op_index,
+            "start": self._q_open[-1] if self._q_open else op_index,
+            "q_index": self._q_open[-1] if self._q_open else None,
+            "bbox": (round(min(p[0] for p in pts), 2),
+                     round(min(p[1] for p in pts), 2),
+                     round(max(p[0] for p in pts), 2),
+                     round(max(p[1] for p in pts), 2)),
+            "name": name,
+        })
 
     def _show_text(self, gs, operand, op_index):
         info = self.font(gs.font_alias) if gs.font_alias else FontInfo(
@@ -435,9 +783,15 @@ class ContentStreamInterpreter:
             ]
             xs = [c[0] for c in corners]
             ys = [c[1] for c in corners]
+            mc_tag, mc_id = "", -1
+            for _t, _i in reversed(self.mcid_stack):
+                if _i >= 0:
+                    mc_tag, mc_id = _t, _i
+                    break
             self.glyphs.append(GlyphBox(
                 min(xs), min(ys), max(xs), max(ys), op_index, char_index,
-                code, gs.font_alias or "", gs.font_size or 12.0))
+                code, gs.font_alias or "", gs.font_size or 12.0,
+                tag=self.tag, mc_id=mc_id, mc_tag=mc_tag))
             char_index += 1
 
             adv = (w1000 / 1000.0 * size) + gs.char_space
@@ -620,6 +974,28 @@ def _decode_literal(raw):
             i += 2
     return bytes(out)
 
+def _font_info_of(doc, resources, alias):
+    if isinstance(resources, dict):
+        fonts = doc.resolve(resources.get("Font"))
+        if isinstance(fonts, dict) and alias in fonts:
+            try:
+                return FontInfo(doc, doc.resolve(fonts[alias]))
+            except Exception:
+                pass
+    return FontInfo(doc, None)
+
+def _code_bytes_of(doc, resources):
+    out = {}
+    if isinstance(resources, dict):
+        fonts = doc.resolve(resources.get("Font"))
+        if isinstance(fonts, dict):
+            for alias, fref in fonts.items():
+                try:
+                    out[str(alias)] = FontInfo(doc, doc.resolve(fref)).code_bytes
+                except Exception:
+                    out[str(alias)] = 1
+    return out
+
 def read_page_content(doc, page_ref):
     page = doc.resolve(page_ref)
     if not isinstance(page, dict):
@@ -654,16 +1030,7 @@ def redact_page_content(doc, page_ref, rects):
     data = read_page_content(doc, page_ref)
     resources = doc.resolve(doc.inherited(page_ref, "Resources"))
 
-    font_bytes = {}
-    if isinstance(resources, dict):
-        fonts = doc.resolve(resources.get("Font"))
-        if isinstance(fonts, dict):
-            for alias, fref in fonts.items():
-                try:
-                    info = FontInfo(doc, doc.resolve(fref))
-                    font_bytes[str(alias)] = info.code_bytes
-                except Exception:
-                    font_bytes[str(alias)] = 1
+    font_bytes = _code_bytes_of(doc, resources)
 
     if data.strip():
         interp = ContentStreamInterpreter(doc, resources)
@@ -673,17 +1040,36 @@ def redact_page_content(doc, page_ref, rects):
         glyphs = []
 
     killed = set()
+    killed_by_tag = {}
     for g in glyphs:
+        hit = False
         for r in rects:
             if g.intersects(r):
-                killed.add((g.op_index, g.char_index))
+                hit = True
                 break
+        if not hit:
+            continue
+        if g.tag:
+            killed_by_tag.setdefault(g.tag, set()).add((g.op_index, g.char_index))
+        else:
+            killed.add((g.op_index, g.char_index))
 
     out = []
     if data.strip():
         out.append(_rewrite_text(data, killed, font_bytes))
     else:
         out.append(b"")
+
+    xobj_out = {}
+    for tag, kk in killed_by_tag.items():
+        info = interp.xobjs.get(tag) if data.strip() else None
+        if not info or not kk:
+            continue
+        xdata = info.get("data") or b""
+        if not xdata:
+            continue
+        xobj_out[tag] = _rewrite_text(
+            xdata, kk, _code_bytes_of(doc, info.get("resources")))
 
     black = [b"\nq"]
     black.append(b"0 0 0 rg")
@@ -693,9 +1079,9 @@ def redact_page_content(doc, page_ref, rects):
     black.append(b"Q")
     out.append(b"\n".join(black))
 
-    return b"\n".join(out)
+    return b"\n".join(out), xobj_out
 
-def _rewrite_text(data, killed, font_bytes=None):
+def _rewrite_text(data, killed, font_bytes=None, killed_ops=None, inserts=None):
     tokens = tokenize(data)
     out = bytearray()
     operand_start = None
@@ -728,6 +1114,20 @@ def _rewrite_text(data, killed, font_bytes=None):
 
         op = tok.decode("latin-1")
         ops_start = operand_start if operand_start is not None else i
+
+        if killed_ops and op_index in killed_ops:
+            operand_start = None
+            op_index += 1
+            i += 1
+            continue
+
+        if inserts and op_index in inserts:
+            _emit_range(out, tokens, ops_start, i + 1)
+            out += inserts[op_index] + b"\n"
+            operand_start = None
+            op_index += 1
+            i += 1
+            continue
 
         if op in ("Tj", "TJ", "'", '"'):
             has_kill = any(k[0] == op_index for k in killed)
@@ -972,7 +1372,7 @@ def _normalize(s):
     return re.sub(r"\s+", " ", (s or "").strip()).lower()
 
 def apply_redactions(src_path, out_path, redactions, clean_meta=True):
-    from pdfedit import build_pdf
+    from pdfedit import build_pdf, count_signatures
 
     with open(src_path, "rb") as fp:
         data = fp.read()
@@ -1022,16 +1422,22 @@ def apply_redactions(src_path, out_path, redactions, clean_meta=True):
             for g in interp.glyphs:
                 if any(g.intersects(r) for r in rects):
                     n_killed += 1
-                    by_font.setdefault(g.font_alias, []).append(g.code)
-            for alias, codes in by_font.items():
-                txt = interp.font(alias).text_of(codes)
+                    by_font.setdefault((g.tag, g.font_alias), []).append(g.code)
+            for (gtag, alias), codes in by_font.items():
+                if gtag is None:
+                    info = interp.font(alias)
+                else:
+                    xo = interp.xobjs.get(gtag) or {}
+                    info = _font_info_of(doc, xo.get("resources"), alias)
+                txt = info.text_of(codes)
                 if txt:
                     killed_texts.add(_normalize(txt))
         total_glyphs += n_killed
 
-        new_content = redact_page_content(doc, pref, rects)
-        if new_content is None:
+        result = redact_page_content(doc, pref, rects)
+        if result is None:
             continue
+        new_content, xobj_edits = result
 
         old_streams = _collect_content_refs(doc, pref)
         sdict = {"Length": len(new_content)}
@@ -1041,24 +1447,40 @@ def apply_redactions(src_path, out_path, redactions, clean_meta=True):
             page["Contents"] = new_ref
         orphans.update(old_streams)
 
+        for tag, new_xo in xobj_edits.items():
+            real_tag = _isolate_xobject(doc, pref, tag)
+            old = doc.objects.get(real_tag)
+            if not isinstance(old, tuple):
+                continue
+            d = dict(old[0])
+            d["Length"] = len(new_xo)
+            doc.objects[real_tag] = (d, new_xo)
+
         stats.append({"page": pidx + 1, "removed_glyphs": n_killed,
-                      "boxes": len(rects)})
+                      "boxes": len(rects),
+                      "xobjects": len(xobj_edits)})
 
     removed_meta = clean_metadata(doc) if clean_meta else []
     n_outline = clean_outline_titles(doc, killed_texts) if clean_meta else 0
 
     dropped_objs = _drop_objects(doc, orphans)
+    bypass = clean_text_bypasses(doc)
+    dropped_objs += _gc_unreachable(doc)
+
+    n_sig = count_signatures(doc)
 
     size = build_pdf(doc, {}, out_path)
     return {
         "ok": True,
         "size": size,
+        "strippedSignatures": n_sig,
         "pages": len(refs),
         "pages_redacted": len(stats),
         "removed_glyphs": total_glyphs,
         "metadata_cleaned": removed_meta,
         "outline_titles_cleaned": n_outline,
         "dropped_objects": dropped_objs,
+        "bypass_cleaned": {k: v for k, v in bypass},
         "details": stats,
     }
 
@@ -1189,9 +1611,182 @@ def _collect_content_refs(doc, page_ref):
     walk(page.get("Contents"))
     return out
 
+def clean_text_bypasses(doc):
+    out = []
+
+    n_annot = 0
+    for pref in doc.page_refs():
+        page = doc.resolve(pref)
+        if not isinstance(page, dict):
+            continue
+        annots = doc.resolve(page.get("Annots"))
+        if not isinstance(annots, list):
+            continue
+        for aref in annots:
+            ad = doc.resolve(aref)
+            if not isinstance(ad, dict):
+                continue
+            for key in ("Contents", "RC"):
+                if key in ad:
+                    ad.pop(key, None)
+                    n_annot += 1
+    if n_annot:
+        out.append(("annotations", n_annot))
+
+    cat = doc.resolve(doc.root_ref) if getattr(doc, "root_ref", None) else None
+
+    n_field = 0
+    if isinstance(cat, dict):
+        acro = doc.resolve(cat.get("AcroForm"))
+        if isinstance(acro, dict):
+            def walk_field(ref, depth=0):
+                nonlocal n_field
+                if depth > 20:
+                    return
+                fd = doc.resolve(ref)
+                if not isinstance(fd, dict):
+                    return
+                for key in ("V", "DV"):
+                    if key in fd:
+                        fd.pop(key, None)
+                        n_field += 1
+                kids = doc.resolve(fd.get("Kids"))
+                if isinstance(kids, list):
+                    for k in kids:
+                        walk_field(k, depth + 1)
+
+            fields = doc.resolve(acro.get("Fields"))
+            if isinstance(fields, list):
+                for f in fields:
+                    walk_field(f)
+    if n_field:
+        out.append(("formValues", n_field))
+
+    if isinstance(cat, dict):
+        names = doc.resolve(cat.get("Names"))
+        if isinstance(names, dict) and "EmbeddedFiles" in names:
+            names.pop("EmbeddedFiles", None)
+            out.append(("embeddedFiles", 1))
+        if "AF" in cat:
+            cat.pop("AF", None)
+            out.append(("associatedFiles", 1))
+
+    return out
+
+def _gc_unreachable(doc):
+    tr = doc.trailer if isinstance(doc.trailer, dict) else {}
+    roots = []
+    for key in ("Root", "Info", "Encrypt"):
+        v = tr.get(key)
+        if isinstance(v, Ref):
+            roots.append(tuple(v))
+    rr = getattr(doc, "root_ref", None)
+    if isinstance(rr, Ref) and tuple(rr) not in roots:
+        roots.append(tuple(rr))
+
+    seen = set()
+    stack = list(roots)
+    while stack:
+        key = stack.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        val = doc.objects.get(key)
+        if val is None:
+            continue
+        found = set()
+        _refs_in(val, found)
+        for r in found:
+            if r not in seen:
+                stack.append(r)
+
+    dead = [k for k in list(doc.objects.keys()) if tuple(k) not in seen]
+    for k in dead:
+        del doc.objects[k]
+    return len(dead)
+
+def _page_xobjects(doc, page_ref):
+    page = doc.resolve(page_ref)
+    if not isinstance(page, dict):
+        return None
+    res = doc.resolve(doc.inherited(page_ref, "Resources"))
+    if not isinstance(res, dict):
+        return None
+    xo = doc.resolve(res.get("XObject"))
+    return xo if isinstance(xo, dict) else None
+
+def _xobject_shared_with(doc, tag, page_ref):
+    n = 0
+    for other in doc.page_refs():
+        if tuple(other) == tuple(page_ref):
+            continue
+        xo = _page_xobjects(doc, other)
+        if not xo:
+            continue
+        for v in xo.values():
+            if isinstance(v, Ref) and tuple(v) == tag:
+                n += 1
+                break
+    return n
+
+def _isolate_xobject(doc, page_ref, tag):
+    if not _xobject_shared_with(doc, tag, page_ref):
+        return tag
+
+    xo = _page_xobjects(doc, page_ref)
+    if not xo:
+        return tag
+    alias = None
+    for k, v in xo.items():
+        if isinstance(v, Ref) and tuple(v) == tag:
+            alias = k
+            break
+    if alias is None:
+        return tag
+
+    old = doc.objects.get(tag)
+    if not isinstance(old, tuple):
+        return tag
+    d = dict(old[0])
+    d["Length"] = len(old[1])
+    new_ref = doc.new_obj((d, old[1]))
+
+    page = doc.resolve(page_ref)
+    res = doc.resolve(doc.inherited(page_ref, "Resources"))
+    new_res = dict(res) if isinstance(res, dict) else {}
+    new_xo = dict(xo)
+    new_xo[alias] = new_ref
+    new_res["XObject"] = new_xo
+    page["Resources"] = new_res
+    return tuple(new_ref)
+
+def _refs_in(val, out):
+    if isinstance(val, Ref):
+        out.add(tuple(val))
+    elif isinstance(val, list):
+        for v in val:
+            _refs_in(v, out)
+    elif isinstance(val, dict):
+        for v in val.values():
+            _refs_in(v, out)
+    elif isinstance(val, tuple) and len(val) == 2 and isinstance(val[0], dict):
+        _refs_in(val[0], out)
+
 def _drop_objects(doc, refs):
+    if not refs:
+        return 0
+
+    keys = set(refs)
+    still_used = set()
+    for key, val in doc.objects.items():
+        if key in keys:
+            continue
+        found = set()
+        _refs_in(val, found)
+        still_used |= (found & keys)
+
     dropped = 0
-    for key in refs:
+    for key in keys - still_used:
         if key in doc.objects:
             del doc.objects[key]
             dropped += 1

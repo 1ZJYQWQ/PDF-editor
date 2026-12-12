@@ -1,3 +1,5 @@
+import { t } from '/static/i18n.js';
+
 let state = null;
 
 let createdProvider = null;
@@ -67,15 +69,16 @@ const MULTILINE = 1 << 12;
 const READONLY = 1 << 0;
 
 function fieldKind(f) {
-  const t = f.fieldType;
-  if (t === 'Tx') return 'text';
-  if (t === 'Ch') return 'choice';
-  if (t === 'Btn') {
+
+  const ft = f.fieldType;
+  if (ft === 'Tx') return 'text';
+  if (ft === 'Ch') return 'choice';
+  if (ft === 'Btn') {
     if (f.checkBox) return 'check';
     if (f.radioButton) return 'radio';
     return null;
   }
-  if (t === 'Sig') return 'sig';
+  if (ft === 'Sig') return 'sig';
   return null;
 }
 
@@ -171,8 +174,14 @@ function buildField(f, vp, st, layer, pageNo) {
 
   if (kind === 'sig') {
 
+    const signed = !!f.hasAppearance;
     cell.classList.add('ff-sig');
-    cell.textContent = '签名域';
+    if (signed) {
+      cell.classList.add('ff-sig-done');
+      cell.title = '已签名';
+    } else {
+      cell.textContent = '签名域';
+    }
     return cell;
   }
 
@@ -222,6 +231,16 @@ function buildField(f, vp, st, layer, pageNo) {
       if (opt.value === cur) opt.selected = true;
       input.appendChild(opt);
     }
+
+    const hasCur = cur !== '' && [...input.options].some(o => o.value === cur);
+    if (!hasCur) {
+      const ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = t('（未选择）');
+      ph.selected = true;
+      ph.disabled = true;
+      input.insertBefore(ph, input.firstChild);
+    }
     input.addEventListener('change', () => {
       st.values.set(name, input.value);
       st.dirty.add(name);
@@ -235,6 +254,8 @@ function buildField(f, vp, st, layer, pageNo) {
     input.value = remembered !== undefined
       ? String(remembered)
       : (f.fieldValue == null ? '' : String(f.fieldValue));
+
+    if (!ro && !input.value) input.placeholder = t('填写');
     if (f.maxLen > 0) input.maxLength = f.maxLen;
     input.addEventListener('input', () => {
       st.values.set(name, input.value);
@@ -260,7 +281,8 @@ function buildField(f, vp, st, layer, pageNo) {
     });
   }
 
-  const labelText = f.__label ? String(f.__label) : '';
+  const hasLabel = kind === 'check' || kind === 'choice';
+  const labelText = (hasLabel && f.__label) ? String(f.__label) : '';
   const boxFrac = Number(f.__boxFrac) || 0;
   const labelFrac = Number(f.__labelFrac) || 0;
 

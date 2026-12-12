@@ -109,10 +109,28 @@ export function debounce(fn, ms) {
   };
 }
 
-export function toast(msg, ms = 1800) {
+function positionToast() {
+  const el = els.toast;
+  const v = els.viewer;
+  if (!el || !v) return;
+  const r = v.getBoundingClientRect();
+  if (r.width > 0) el.style.left = (r.left + r.width / 2) + 'px';
+}
+
+let toastWatched = false;
+
+export function toast(msg, ms = 1800, type = 'info') {
   const el = els.toast;
   if (!el) return;
   el.textContent = msg;
+  el.dataset.type = type;
+
+  if (!toastWatched && els.viewer && typeof ResizeObserver !== 'undefined') {
+    toastWatched = true;
+    new ResizeObserver(positionToast).observe(els.viewer);
+  }
+  positionToast();
+
   el.classList.add('show');
   clearTimeout(el._tid);
   el._tid = setTimeout(() => el.classList.remove('show'), ms);

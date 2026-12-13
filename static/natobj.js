@@ -1,5 +1,5 @@
 import { t } from '/static/i18n.js';
-import { state, els, api } from '/static/core.js';
+import { state, els, api, toast } from '/static/core.js';
 import { nativePayloadOf } from '/static/geom.js';
 
 export const natState = {
@@ -9,10 +9,11 @@ export const natState = {
   sel: null,
 };
 
+const swapPreview = new Map();
+
 function opIndex(page, index) {
   return natState.ops.findIndex(o => o.page === page && o.index === index);
 }
-
 export function opFor(page, index) {
   const i = opIndex(page, index);
   return i < 0 ? null : natState.ops[i];
@@ -33,6 +34,7 @@ export function resetNative() {
   natState.byPage = {};
   natState.ops = [];
   natState.sel = null;
+  swapPreview.clear();
   hideBar();
 }
 
@@ -120,6 +122,14 @@ export function paintPageNative(rec) {
 
     const op = opFor(rec.num, o.index);
     if (op) el.classList.add('has-op', 'op-' + op.action);
+
+    if (op && op.action === 'replace') {
+      const url = swapPreview.get(rec.num + ':' + o.index);
+      if (url) {
+        el.classList.add('swap');
+        el.style.backgroundImage = 'url("' + url + '")';
+      }
+    }
     if (natState.sel && natState.sel.page === rec.num
       && natState.sel.index === o.index) {
       el.classList.add('on');
@@ -132,6 +142,66 @@ export function paintPageNative(rec) {
     const o = list.find((x) => x.index === natState.sel.index);
     if (o) showBar(rec, o);
     else hideBar();
+  }
+}
+
+function pickImageFile() {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = 'image/png,image/jpeg';
+    inp.addEventListener('change', () => {
+      resolve(inp.files && inp.files[0] ? inp.files[0] : null);
+    });
+
+    inp.addEventListener('cancel', () => resolve(null));
+    inp.click();
+  });
+}
+
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result));
+    fr.onerror = () => reject(new Error(t('读不了这个文件')));
+    fr.readAsDataURL(file);
+  });
+}
+
+async function uploadImage(dataUrl) {
+  const r = await fetch('/api/image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data: dataUrl }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.ok) throw new Error(d.error || d.msg || t('上传图片失败'));
+  return d.id;
+}
+
+async function swapImage(rec, obj) {
+  const key = rec.num + ':' + obj.index;
+  const op = opFor(rec.num, obj.index);
+
+  if (op && op.action === 'replace') {
+    dropOp(rec.num, obj.index);
+    swapPreview.delete(key);
+    paintPageNative(rec);
+    toast(t('已换回原图'));
+    return;
+  }
+
+  const file = await pickImageFile();
+  if (!file) return;
+  try {
+    const url = await readAsDataURL(file);
+    const name = await uploadImage(url);
+    setOp({ page: rec.num, index: obj.index, action: 'replace', img: name });
+    swapPreview.set(key, url);
+    paintPageNative(rec);
+    toast(t('已换图，导出时写入文件'), 2600, 'ok');
+  } catch (e) {
+    toast(e.message || t('换图失败'), 4200, 'err');
   }
 }
 
@@ -234,6 +304,7 @@ function ensureBar() {
   bar.hidden = true;
 
   bar.innerHTML = '<span class="nb-name"></span>'
+    + '<button class="ob-btn" data-act="swap"></button>'
     + '<button class="ob-btn danger" data-act="del"></button>';
   document.body.appendChild(bar);
   bar.addEventListener('mousedown', (e) => {
@@ -252,6 +323,7 @@ function ensureBar() {
     const obj = pageObjects(sel.page).find(o => o.index === sel.index);
     if (!rec || !obj) return;
     if (btn.dataset.act === 'del') toggleDelete(rec, obj);
+    else if (btn.dataset.act === 'swap') swapImage(rec, obj);
   });
   barEl = bar;
   return bar;
@@ -273,9 +345,16 @@ function showBar(rec, obj) {
   bar.querySelector('.nb-name').textContent = del
     ? t('已标记删除')
     : (obj.movable === false ? base + t('（不可移动）') : base);
-  const btn = bar.querySelector('.ob-btn');
+  const btn = bar.querySelector('[data-act="del"]');
   btn.textContent = del ? t('撤销删除') : t('删除');
   btn.classList.toggle('danger', !del);
+
+  const swap = bar.querySelector('[data-act="swap"]');
+  const canSwap = obj.kind === 'image' && !del;
+  swap.hidden = !canSwap;
+  if (canSwap) {
+    swap.textContent = op && op.action === 'replace' ? t('换回原图') : t('换图');
+  }
   bar.hidden = false;
 
   const top = box.top + r.top - bar.offsetHeight - 8;

@@ -1170,7 +1170,7 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/new", "/api/allow", "/api/image",
                          "/api/split", "/api/merge", "/api/replace_page",
                          "/api/print", "/api/docx",
-                         "/api/stamp", "/api/crop",
+                         "/api/stamp", "/api/crop", "/api/normalize",
                          "/api/unlock", "/api/upload", "/api/import-docx",
                          "/api/autosave", "/api/draft", "/api/draft/clear",
                          "/api/sign", "/api/verify-sig", "/api/has-sig"):
@@ -1254,6 +1254,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_stamp(payload)
         if route == "/api/crop":
             return self._post_crop(payload)
+        if route == "/api/normalize":
+            return self._post_normalize(payload)
         if route == "/api/unlock":
             return self.api_unlock(payload)
         if route == "/api/docx":
@@ -2306,6 +2308,49 @@ class Handler(BaseHTTPRequestHandler):
             "path": out_path,
             "name": os.path.basename(out_path),
             "pages": res.get("pages", 0),
+            "skipped": res.get("skipped") or [],
+        })
+
+    def _post_normalize(self, payload):
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        real, err = self._readable(src)
+        if err:
+            return err
+
+        spec = payload.get("spec")
+        if not isinstance(spec, dict):
+            return self.send_error_json(400, "spec 参数无效")
+
+        hint = payload.get("name")
+        stem = (hint.strip() if isinstance(hint, str) and hint.strip()
+                else os.path.splitext(os.path.basename(real))[0])
+        stem = re.sub(r'[\\/:*?"<>|]', "_", stem)[:60] or "文档"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        out_path = unique_out_path(
+            os.path.join(EXPORT_DIR, f"{stem}-标准尺寸-{stamp}.pdf"))
+
+        try:
+            import pdfedit
+            with _edit_lock:
+                res = pdfedit.normalize_pages(
+                    real, out_path, spec,
+                    password=str(payload.get("password") or "").encode("utf-8"))
+        except ValueError as exc:
+            return self.send_input_error(exc)
+        except Exception as exc:
+            return self.send_engine_error(exc, "修正页面尺寸失败: ")
+
+        print("[normalize] pages=%s size=%s skipped=%s out=%s"
+              % (res.get("pages"), res.get("size"), res.get("skipped"),
+                 os.path.basename(out_path)),
+              file=sys.stderr, flush=True)
+        self.send_json({
+            "ok": True,
+            "path": out_path,
+            "name": os.path.basename(out_path),
+            "pages": res.get("pages", 0),
+            "size": res.get("size", ""),
             "skipped": res.get("skipped") or [],
         })
 

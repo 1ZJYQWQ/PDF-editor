@@ -6,6 +6,9 @@ import xml.etree.ElementTree as ET
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
+EMU = 12700.0
 
 TW = 20.0
 USE_PAGE_HINTS = True
@@ -84,7 +87,7 @@ _HL = {
 class Run:
 
     __slots__ = ("text", "size", "bold", "italic", "underline", "strike",
-                 "color", "hl", "vert", "field", "rstyle", "hr")
+                 "color", "hl", "vert", "field", "rstyle", "hr", "image")
 
     def __init__(self):
         self.text = ""
@@ -99,6 +102,7 @@ class Run:
         self.field = None
         self.rstyle = None
         self.hr = None
+        self.image = None
 
 class Para:
 
@@ -739,6 +743,47 @@ def _read_table(tbl, ctx, depth=0):
         t.grid = [c.width or 0.0 for c in t.rows[0].cells]
     return t
 
+def _read_doc_media(pkg, ctx):
+    root = pkg.xml("word/_rels/document.xml.rels")
+    if root is None:
+        return
+    for rel in root:
+        rid = rel.get("Id")
+        target = rel.get("Target") or ""
+        if not rid or not target or "media/" not in target.lower():
+            continue
+        path = posixpath.normpath(posixpath.join("word", target))
+        data = pkg.read(path)
+        if data:
+            ctx.doc.media[rid] = (data, posixpath.splitext(path)[1].lower())
+
+def _read_drawing(el, ctx):
+    inline = el.find(".//" + WP + "inline")
+    if inline is None:
+        if el.find(".//" + WP + "anchor") is not None:
+            ctx.doc.note("浮动图片（文字环绕）：暂不支持，已跳过")
+        return None
+
+    w = h = 0.0
+    ext = inline.find(WP + "extent")
+    if ext is not None:
+        try:
+            w = int(ext.get("cx") or 0) / EMU
+            h = int(ext.get("cy") or 0) / EMU
+        except (TypeError, ValueError):
+            w = h = 0.0
+    if w <= 0 or h <= 0:
+        ctx.doc.note("图片：没有尺寸信息，已跳过")
+        return None
+
+    blip = inline.find(".//" + A + "blip")
+    rid = blip.get(R + "embed") if blip is not None else None
+    data, name = ctx.doc.media.get(rid, (None, None)) if rid else (None, None)
+    if not data:
+        ctx.doc.note("图片：找不到图像数据，已跳过")
+        return None
+    return {"w": w, "h": h, "data": data, "ext": name}
+
 def _vml_hr(el):
     for node in el.iter():
         tag = node.tag
@@ -846,8 +891,16 @@ def _read_run(r, rbase, out, state, ctx):
                 run.color = hr[1]
                 run.hr = hr
                 out.append(run)
+            elif tag == W + "drawing":
+                img = _read_drawing(c, ctx)
+                if img is not None:
+                    run = Run()
+                    run.text = ""
+                    run.size = size
+                    run.image = img
+                    out.append(run)
             else:
-                ctx.doc.note("图片/图形对象：M1 未支持，已跳过")
+                ctx.doc.note("图形对象（非图片）：已跳过")
 
 def _read_runs(parent, ctx, rbase, depth=0):
     out = []
@@ -1010,6 +1063,7 @@ def read(src, use_hints=None):
     body = root.find(W + "body")
     if body is None:
         raise ValueError("document.xml 里没有 body")
+    _read_doc_media(pkg, ctx)
     ctx.doc.sections = _read_body(body, ctx)
 
     settings = pkg.xml("word/settings.xml")

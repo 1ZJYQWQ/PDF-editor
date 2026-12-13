@@ -1518,6 +1518,7 @@ def apply_text_replace(src_path, out_path, replacements, clean_meta=True):
 
     stats = []
     total_replaced = 0
+    total_reused = 0
     for pidx, items in per_page.items():
         pref = refs[pidx]
         content = read_page_content(doc, pref)
@@ -1535,6 +1536,7 @@ def apply_text_replace(src_path, out_path, replacements, clean_meta=True):
                         font_bytes[str(alias)] = 1
 
         glyphs = []
+        interp = None
         if content.strip():
             interp = ContentStreamInterpreter(doc, resources)
             interp.run(content)
@@ -1553,7 +1555,40 @@ def apply_text_replace(src_path, out_path, replacements, clean_meta=True):
 
         del_content = _rewrite_text(content, all_killed, font_bytes)
 
-        all_text = "".join(txt for _, txt in anchors)
+        page_fonts = {}
+        if isinstance(resources, dict):
+            fs = resources.get("Font")
+            if isinstance(fs, Ref):
+                fs = doc.resolve(fs)
+            if isinstance(fs, dict):
+                page_fonts = fs
+
+        def _reuse(anchor, txt):
+            alias = str(getattr(anchor, "font_alias", "") or "")
+            fi = interp.fonts.get(alias) if interp is not None else None
+            if fi is None or not fi.to_unicode or alias not in page_fonts:
+                return None
+            rev = {}
+            for code, ch in fi.to_unicode.items():
+                if len(ch) == 1:
+                    rev.setdefault(ch, code)
+            try:
+                codes = [rev[c] for c in txt]
+            except KeyError:
+                return None
+            nb = fi.code_bytes
+            return alias, b"".join(int(c).to_bytes(nb, "big") for c in codes)
+
+        reused = []
+        fallback = []
+        for anchor, txt in anchors:
+            got = _reuse(anchor, txt)
+            if got:
+                reused.append((anchor, got[0], got[1]))
+            else:
+                fallback.append((anchor, txt))
+
+        all_text = "".join(txt for _, txt in fallback)
         cjk_ref = cjk_subset = None
         if has_non_latin(all_text):
             cjk_ref, cjk_subset = build_cjk_font(
@@ -1562,7 +1597,12 @@ def apply_text_replace(src_path, out_path, replacements, clean_meta=True):
         new_builder = ContentBuilder()
         if cjk_subset is not None:
             new_builder.set_cid_font(cjk_ref, cjk_subset)
-        for anchor, txt in anchors:
+        for anchor, alias, raw in reused:
+            base = anchor.y0 + 0.2 * (anchor.font_size or 12.0)
+            new_builder.raw_text(anchor.x0, base, raw,
+                                 anchor.font_size or 12.0, alias)
+            new_builder.fonts[alias] = page_fonts[alias]
+        for anchor, txt in fallback:
             anchor_baseline = anchor.y0 + 0.2 * (anchor.font_size or 12.0)
             new_builder.text(anchor.x0, anchor_baseline, txt,
                             anchor.font_size or 12.0, (0, 0, 0))
@@ -1583,13 +1623,15 @@ def apply_text_replace(src_path, out_path, replacements, clean_meta=True):
 
         replaced = len(all_killed)
         total_replaced += replaced
+        total_reused += len(reused)
         stats.append({"page": pidx + 1, "replaced_glyphs": replaced,
-                      "items": len(anchors)})
+                      "items": len(anchors), "reused_font": len(reused)})
 
     size = build_pdf(doc, {}, out_path)
     return {"ok": True, "size": size, "pages": len(refs),
             "pages_replaced": len(stats),
-            "replaced_glyphs": total_replaced, "details": stats}
+            "replaced_glyphs": total_replaced,
+            "reused_font": total_reused, "details": stats}
 
 def _collect_content_refs(doc, page_ref):
     page = doc.resolve(page_ref)

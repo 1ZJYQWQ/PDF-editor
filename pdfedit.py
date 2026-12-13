@@ -1355,6 +1355,15 @@ class ContentBuilder:
         self.ops.append(f"/{alias} Do")
         self.ops.append("Q")
 
+    def raw_text(self, x, y, raw, size, alias, rgb=(0, 0, 0)):
+        r, g, b = rgb
+        self.ops.append("BT")
+        self.ops.append("%.4f %.4f %.4f rg" % (r, g, b))
+        self.ops.append("/%s %.3f Tf" % (alias, size))
+        self.ops.append("1 0 0 1 %.3f %.3f Tm" % (x, y))
+        self.ops.append("<%s> Tj" % raw.hex().upper())
+        self.ops.append("ET")
+
     def text(self, x, y, s, size, rgb, base_font="Helvetica", max_width=None):
         if max_width and max_width > 0:
             s = "\n".join(self.wrap_text(s, size, base_font, max_width))
@@ -2658,3 +2667,129 @@ def crop_pages(src_path, out_path, spec=None, password=b"", security=None):
         security = pdfbatch.doc_security(doc)
     build_pdf(doc, {}, out_path, security=security)
     return {"pages": touched, "skipped": skipped}
+
+PAPER_SIZES = {
+    "a5": (419.53, 595.28),
+    "a4": (595.28, 841.89),
+    "a3": (841.89, 1190.55),
+    "letter": (612.0, 792.0),
+}
+
+def _paper_list():
+    out = []
+    for name, (w, h) in PAPER_SIZES.items():
+        out.append((name, "portrait", w, h))
+        out.append((name, "landscape", h, w))
+    return out
+
+def _pick_paper(ow, oh):
+    import math
+    ratio = (ow / oh) if oh else 1.0
+    best = None
+    for name, orient, w, h in _paper_list():
+        score = abs(math.log(ratio / (w / h))) * 2.0
+        score += abs(math.log((ow * oh) / (w * h))) * 0.125
+        if best is None or score < best[0]:
+            best = (score, name, orient, w, h)
+    return best[1], best[2], best[3], best[4]
+
+def normalize_pages(src_path, out_path, spec=None, password=b"", security=None):
+    spec = spec or {}
+    want = str(spec.get("size") or "auto").strip().lower()
+    orient = str(spec.get("orient") or "auto").strip().lower()
+    if want != "auto" and want not in PAPER_SIZES:
+        raise ValueError("不认识的纸型：%s（可选 a4 / a3 / a5 / letter / auto）"
+                         % want)
+    if orient not in ("auto", "portrait", "landscape"):
+        raise ValueError("方向只能是 auto / portrait / landscape")
+
+    import pdfbatch
+    import pdfredact
+    doc = pdfbatch.open_doc(src_path, password)
+    refs = doc.page_refs()
+    total = len(refs)
+    if not total:
+        raise ValueError("这份文档没有页面")
+
+    try:
+        pages = set(pdfbatch.parse_pages(spec.get("pages"), total))
+    except Exception:
+        raise ValueError("页码范围写法不对：%s" % spec.get("pages"))
+
+    touched = 0
+    skipped = []
+    used = ""
+    for idx, ref in enumerate(refs):
+        if (idx + 1) not in pages:
+            continue
+        page = doc.resolve(ref)
+        if not isinstance(page, dict):
+            skipped.append(idx + 1)
+            continue
+
+        rotate = doc.inherited(ref, "Rotate")
+        if isinstance(rotate, Ref):
+            rotate = doc.resolve(rotate)
+        try:
+            rot = int(rotate or 0) % 360
+        except (TypeError, ValueError):
+            rot = 0
+        if rot:
+            skipped.append(idx + 1)
+            continue
+
+        media = _page_box(doc, ref, "MediaBox", [0.0, 0.0, 595.0, 842.0])
+        box = _page_box(doc, ref, "CropBox", media)
+        ow, oh = box[2] - box[0], box[3] - box[1]
+        if ow < 20 or oh < 20:
+            skipped.append(idx + 1)
+            continue
+
+        if want == "auto":
+            name, auto_orient, tw, th = _pick_paper(ow, oh)
+        else:
+            name = want
+            long_side, short_side = PAPER_SIZES[want][1], PAPER_SIZES[want][0]
+            horizontal = (orient == "landscape"
+                          or (orient == "auto" and ow > oh))
+            tw, th = (long_side, short_side) if horizontal else (short_side, long_side)
+        used = used or name
+
+        k = min(tw / ow, th / oh)
+        dx = (tw - ow * k) / 2.0
+        dy = (th - oh * k) / 2.0
+
+        mx0, my0 = media[0], media[1]
+        data = pdfredact.read_page_content(doc, ref)
+        new = (b"q\n" + ("%.6f 0 0 %.6f %.6f %.6f cm\n"
+                         % (k, k, dx - mx0 * k, dy - my0 * k)).encode("ascii")
+               + data + b"\nQ\n")
+        page["Contents"] = [doc.new_obj(({"Length": len(new)}, new))]
+        page["MediaBox"] = [0.0, 0.0, tw, th]
+        page["CropBox"] = [0.0, 0.0, tw, th]
+
+        annots = doc.inherited(ref, "Annots")
+        if isinstance(annots, Ref):
+            annots = doc.resolve(annots)
+        for a in annots or []:
+            ad = doc.resolve(a)
+            if not isinstance(ad, dict):
+                continue
+            r = doc.resolve(ad.get("Rect"))
+            if isinstance(r, list) and len(r) == 4:
+                v = [_num(x) for x in r]
+                ax0, ay0 = min(v[0], v[2]), min(v[1], v[3])
+                ax1, ay1 = max(v[0], v[2]), max(v[1], v[3])
+                ad["Rect"] = [(ax0 - mx0) * k + dx, (ay0 - my0) * k + dy,
+                              (ax1 - mx0) * k + dx, (ay1 - my0) * k + dy]
+        touched += 1
+
+    if not touched:
+        if skipped:
+            raise ValueError("选中的 %d 页都有旋转，未处理" % len(skipped))
+        raise ValueError("没有一页需要处理")
+
+    if security is None:
+        security = pdfbatch.doc_security(doc)
+    build_pdf(doc, {}, out_path, security=security)
+    return {"pages": touched, "skipped": skipped, "size": used}

@@ -16,6 +16,7 @@ export function initBatchUI(h) {
   bindRangeExport();
   bindStamp();
   bindCrop();
+  bindNormalize();
   bindImageExport();
 }
 
@@ -825,6 +826,103 @@ async function runCrop() {
         ${escapeHtml(d.name)}
       </a>`;
     $('cropHint').textContent = t('点文件名下载');
+  } catch (e) {
+    toast(e.message || t('生成失败'), 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+function bindNormalize() {
+  const btn = $('btnNormalize');
+  const pop = $('normPop');
+  if (!btn || !pop) return;
+
+  btn.addEventListener('click', () => {
+
+    const hint = $('normHint');
+    if (hint) {
+      const ps = state.pageSize;
+      hint.textContent = ps
+        ? t('当前 {w}×{h} 英寸',
+            { w: (ps.w / 72).toFixed(1), h: (ps.h / 72).toFixed(1) })
+        : '';
+    }
+    if ($('morePop')) $('morePop').hidden = true;
+    placePop(pop, btn);
+    pop.hidden = false;
+  });
+
+  $('normCancel').addEventListener('click', () => { pop.hidden = true; });
+  $('normOk').addEventListener('click', runNormalize);
+}
+
+async function runNormalize() {
+  const src = state.contentPath || state.filePath;
+  if (!src) { toast(t('请先打开一个文档'), 1600); return; }
+
+  const spec = {
+    size: $('normSize').value || 'auto',
+    orient: $('normOrient').value || 'auto',
+    pages: ($('normPages').value || '').trim(),
+  };
+
+  const btn = $('normOk');
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('生成中…');
+  try {
+    let d = null;
+    for (let tries = 0; ; tries++) {
+      const r = await fetch('/api/normalize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: src, spec, name: state.fileName }),
+      });
+      d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) break;
+
+      if (d.needPassword && tries < 3) {
+        if (typeof hooks.askPassword !== 'function') {
+          throw new Error(errText(d) || t('这份文档有口令保护'));
+        }
+        const pwd = await hooks.askPassword(
+          t('「{name}」有口令保护，请输入密码', { name: state.fileName || '' }));
+        if (pwd === null) return;
+        if (!pwd) { toast(t('口令不能为空'), 1600); continue; }
+        const u = await fetch('/api/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: src, password: pwd }),
+        });
+        const ud = await u.json().catch(() => ({}));
+        if (!u.ok || !ud.ok) toast(t('口令不正确，请重试'), 2000);
+        continue;
+      }
+      throw new Error(errText(d) || t('生成失败 ({status})', { status: r.status }));
+    }
+
+    const skipped = d.skipped || [];
+    const tail = skipped.length
+      ? t('；第 {v} 页有旋转，未处理', { v: skipped.join('、') })
+      : '';
+    toast(t('已生成「{name}」，{pages} 页{tail}',
+      { name: d.name, pages: d.pages, tail }), 6000);
+
+    const pop = $('normPop');
+    let box = pop.querySelector('.split-list');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'split-list';
+      pop.appendChild(box);
+    }
+    box.innerHTML = `
+      <a class="split-item" href="/api/file?download=1&path=${
+        encodeURIComponent(d.path)}" title="${escapeHtml(d.path)}">
+        ${escapeHtml(d.name)}
+      </a>`;
+    $('normHint').textContent = t('点文件名下载');
   } catch (e) {
     toast(e.message || t('生成失败'), 5000);
   } finally {

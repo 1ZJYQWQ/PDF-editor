@@ -710,6 +710,20 @@ async function fillTab(pdf, name, docId, path, noSource) {
   state.savedPath = path || null;
 
   state.exportPassword = null;
+
+  try {
+    const vp1 = (await pdf.getPage(1)).getViewport({ scale: 1, rotation: 0 });
+    state.pageSize = { w: vp1.width, h: vp1.height };
+  } catch (e) {
+    state.pageSize = null;
+  }
+  const ps = state.pageSize;
+
+  if (ps && Math.max(ps.w, ps.h) / 72 > 36) {
+    toast(t('这份 PDF 的页面是 {w}×{h} 英寸（比 A4 大得多），百分比看起来会偏大',
+            { w: (ps.w / 72).toFixed(1), h: (ps.h / 72).toFixed(1) }),
+          6000, 'warn');
+  }
   updateStageBar(false);
 
   paraCache.clear();
@@ -924,6 +938,19 @@ function setDocChrome(has) {
   if (!has && els.morePop) els.morePop.hidden = true;
 }
 
+function updateZoomSize() {
+  const el = els.zoomSize;
+  if (!el) return;
+  const ps = state.pageSize;
+  if (!ps) { el.hidden = true; return; }
+  const w = ps.w / 72;
+  const h = ps.h / 72;
+  el.textContent = w.toFixed(1) + '×' + h.toFixed(1) + '″';
+  el.title = t('页面实际尺寸：{w} × {h} 英寸',
+               { w: w.toFixed(2), h: h.toFixed(2) });
+  el.hidden = false;
+}
+
 function refreshChrome() {
   const has = !!state.pdf;
 
@@ -940,6 +967,7 @@ function refreshChrome() {
   }
   if (els.pageTotal) els.pageTotal.textContent = has ? '/ ' + total : '';
   if (els.zoomSelect) els.zoomSelect.value = state.scaleMode;
+  updateZoomSize();
   if (els.searchNav) els.searchNav.hidden = !state.searchHits.length;
   if (els.searchCount) {
     els.searchCount.textContent = state.searchHits.length
@@ -4674,7 +4702,7 @@ function cacheAllEls() {
     'thumbReplacePage', 'thumbReplaceGo', 'thumbReplaceFile', 'thumbReplacePick',
     'btnSidebar', 'btnHome', 'navGroup', 'navSep', 'btnFirst', 'btnPrev',
     'pageInput', 'pageTotal', 'btnNext', 'btnLast',
-    'zoomGroup', 'zoomSep', 'btnZoomOut', 'zoomSelect', 'btnZoomIn',
+    'zoomGroup', 'zoomSep', 'btnZoomOut', 'zoomSelect', 'zoomSize', 'btnZoomIn',
     'toolGroup', 'toolGroupSep', 'btnRotate', 'btnDark', 'btnFitWidth',
     'boxSep', 'boxGroup', 'btnBoxAnnot', 'btnBoxCfg', 'boxPop',
     'fieldSep', 'fieldGroup', 'btnFormField', 'btnFieldCfg', 'fieldPop',

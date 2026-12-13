@@ -76,7 +76,10 @@ def _same(a, b):
 def _invisible(ch):
     return unicodedata.category(ch) in ("Cf", "Cc", "Zs", "Zl", "Zp")
 
-def _page_stream(page, subset, missing):
+def _img_key(data):
+    return hashlib.sha1(data).hexdigest()[:12]
+
+def _page_stream(page, subset, missing, img_map=None):
     h = page.h
     ops = []
     for (x, y, w, hh, rgb) in page.fills:
@@ -89,6 +92,13 @@ def _page_stream(page, subset, missing):
             continue
         ops.append("q %s rg %.3f %.3f %.3f %.3f re f Q"
                    % (_rgb(rgb), x, h - y - hh, w, hh))
+
+    for (x, y, w, hh, data) in page.images:
+        ent = img_map.get(_img_key(data)) if img_map else None
+        if not ent or w <= 0 or hh <= 0:
+            continue
+        ops.append("q %.3f 0 0 %.3f %.3f %.3f cm /%s Do Q"
+                   % (w, hh, x, h - y - hh, ent[0]))
 
     items = page.items
     i = 0
@@ -165,15 +175,34 @@ def build(doc, pages, m, out_path):
     pd.trailer = {"Root": cat}
 
     subset = m.f.subset(chars) if chars else None
-    res_ref = None
+
+    img_map = {}
+    skipped_img = 0
+    for page in pages:
+        for (_x, _y, _w, _h, data) in page.images:
+            key = _img_key(data)
+            if key in img_map:
+                continue
+            try:
+                ref = pdfedit._embed_image(pd, data)
+            except Exception:
+                skipped_img += 1
+                continue
+            img_map[key] = ("Im%d" % (len(img_map) + 1), ref)
+
+    res = {}
     if subset is not None:
         font_ref = _embed(pd, subset, chars)
-        res_ref = pd.new_obj({"Font": {"F": font_ref}})
+        res["Font"] = {"F": font_ref}
+    if img_map:
+        res["XObject"] = {name: ref for name, ref in img_map.values()}
+    res_ref = pd.new_obj(res) if res else None
 
     missing = set()
     kids = []
     for page in pages:
-        data = _page_stream(page, subset, missing) if subset else b""
+        data = (_page_stream(page, subset, missing, img_map)
+                if (subset is not None or img_map) else b"")
         sref = pd.new_obj(({"Length": len(data)}, data))
         pg = {"Type": Name("Page"), "Parent": pages_ref,
               "MediaBox": [0, 0, round(page.w, 2), round(page.h, 2)],
@@ -188,6 +217,7 @@ def build(doc, pages, m, out_path):
 
     pdfedit.build_pdf(pd, {}, out_path)
     return {"pages": len(kids), "chars": len(chars),
+            "images": len(img_map), "images_skipped": skipped_img,
             "missing": "".join(sorted(missing))}
 
 def convert(src, out_path, use_hints=True):

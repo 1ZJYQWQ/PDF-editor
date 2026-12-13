@@ -16,6 +16,8 @@ export function blankState() {
     fileName: '',
     docId: null,
     pageCount: 0,
+
+    pageSize: null,
     scale: 1,
     scaleMode: 'auto',
     rotation: 0,

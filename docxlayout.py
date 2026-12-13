@@ -35,7 +35,7 @@ class Item:
         return "Item(%.1f,%.1f,'%s')" % (self.x, self.y, self.text)
 
 class Page:
-    __slots__ = ("w", "h", "sect", "items", "fills", "strokes", "no")
+    __slots__ = ("w", "h", "sect", "items", "fills", "strokes", "images", "no")
 
     def __init__(self, w, h, sect, no):
         self.w = w
@@ -44,6 +44,7 @@ class Page:
         self.items = []
         self.fills = []
         self.strokes = []
+        self.images = []
         self.no = no
 
     def text(self):
@@ -142,6 +143,12 @@ class Flow:
         atoms = self._atoms(p)
         if self.compress_punct:
             self._compress(atoms)
+        limit = right - avail_left
+        for a in atoms:
+            if a[0] == "img" and a[2] > limit > 0:
+                k = limit / a[2]
+                a[1] = a[1] * k
+                a[2] = limit
         lines = self._break(atoms, first_x, avail_left, right)
 
         if p.number and lines:
@@ -149,7 +156,9 @@ class Flow:
 
         heights = []
         for ln in lines:
-            heights.append(self._line_height(self._line_size(ln, p), p))
+            h = self._line_height(self._line_size(ln, p), p)
+            imh = max([a[1] for a in ln["items"] if a[0] == "img"] or [0.0])
+            heights.append(max(h, imh))
 
         if not self._page_fresh():
             self.y += p.before
@@ -281,6 +290,13 @@ class Flow:
             kind, text, w, run, sz = a
             if k < len(marks) and marks[k]:
                 x += extra
+            if kind == "img":
+                ih = a[1]
+                if self.emit and self.cur is not None:
+                    self.cur.images.append((x, self.y, w, ih,
+                                            run.image["data"]))
+                x += w
+                continue
             if kind == "hr":
                 hh, rgb = run.hr
                 if self.emit and self.cur is not None:
@@ -359,6 +375,10 @@ class Flow:
             size = run.size
             if run.vert:
                 size = size * 0.65
+            if getattr(run, "image", None):
+                im = run.image
+                out.append(["img", im["h"], im["w"], run, size])
+                continue
             if getattr(run, "hr", None):
                 out.append(["hr", "", 0.0, run, size])
                 continue

@@ -231,6 +231,16 @@ button { font-family: inherit; }
 
 .zoom-select:hover { background: var(--bg-hover); }
 
+.zoom-size {
+  font-size: 11px;
+  color: var(--text-secondary);
+  opacity: .75;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 1px;
+  user-select: none;
+}
+
 .search-wrap {
   position: relative;
   display: flex;
@@ -2247,6 +2257,14 @@ body.edit-mode .stage-bar {
 
 .nat-obj.has-op.op-move {
   border-color: rgba(217, 119, 6, 0.85);
+}
+
+.nat-obj.swap {
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+  border-style: solid;
+  border-color: rgba(22, 163, 74, 0.7);
 }
 
 body.dark .nat-obj { border-color: rgba(96, 165, 250, 0.45); }

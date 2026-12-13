@@ -9,7 +9,7 @@ STATIC = os.path.join(BASE, "static")
 FILES = ["geom.js", "core.js", "annot.js", "edit.js", "batch.js", "tabs.js",
          "update.js", "textedit.js", "input.js", "boxannot.js", "swatches.js",
          "formlayer.js", "formcreate.js", "autosave.js", "savepolicy.js",
-         "natobj.js", "app.js"]
+         "natobj.js", "sign.js", "verify.js", "app.js"]
 
 NODE_CANDIDATES = sorted(
     glob.glob(os.path.join(os.path.expanduser("~"), ".workbuddy", "binaries",
@@ -29,6 +29,7 @@ BUILTIN = {
     'CustomEvent','HTMLElement','Element','NodeList','DOMParser','structuredClone',
     'queueMicrotask','matchMedia','getComputedStyle','decodeURIComponent',
     'encodeURIComponent','encodeURI','decodeURI','eval','arguments','super','await',
+    'btoa','atob',
     'async','function','return','typeof','instanceof','void','delete','in','of','new',
     'if','else','for','while','do','switch','case','default','break','continue','try',
     'catch','finally','throw','class','extends','import','export','from','as','let',

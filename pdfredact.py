@@ -26,11 +26,12 @@ IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 class GlyphBox:
 
     __slots__ = ("x0", "y0", "x1", "y1", "op_index", "char_index", "code",
-                 "font_alias", "font_size", "tag", "link", "mc_id", "mc_tag")
+                 "font_alias", "font_size", "tag", "link", "mc_id", "mc_tag",
+                 "tm", "adv", "base", "em")
 
     def __init__(self, x0, y0, x1, y1, op_index=-1, char_index=0, code=-1,
                  font_alias="", font_size=12.0, tag=None, mc_id=-1,
-                 mc_tag=""):
+                 mc_tag="", tm=None, adv=0.0, base=None, em=0.0):
         self.x0 = min(x0, x1)
         self.x1 = max(x0, x1)
         self.y0 = min(y0, y1)
@@ -41,6 +42,10 @@ class GlyphBox:
         self.code = code
         self.font_alias = font_alias
         self.font_size = font_size
+        self.tm = tm if tm is not None else (1.0, 0.0, 0.0, 1.0, x0, y0)
+        self.adv = adv
+        self.base = base if base is not None else (x0, y0)
+        self.em = em or (x1 - x0) or 1.0
         self.tag = tag
         self.mc_id = mc_id
         self.mc_tag = mc_tag
@@ -788,15 +793,17 @@ class ContentStreamInterpreter:
                 if _i >= 0:
                     mc_tag, mc_id = _t, _i
                     break
-            self.glyphs.append(GlyphBox(
-                min(xs), min(ys), max(xs), max(ys), op_index, char_index,
-                code, gs.font_alias or "", gs.font_size or 12.0,
-                tag=self.tag, mc_id=mc_id, mc_tag=mc_tag))
-            char_index += 1
-
             adv = (w1000 / 1000.0 * size) + gs.char_space
             if gs.word_space and code == 32:
                 adv += gs.word_space
+            self.glyphs.append(GlyphBox(
+                min(xs), min(ys), max(xs), max(ys), op_index, char_index,
+                code, gs.font_alias or "", gs.font_size or 12.0,
+                tag=self.tag, mc_id=mc_id, mc_tag=mc_tag,
+                tm=tuple(gs.tm), adv=adv * hscale,
+                base=mat_apply(full, 0.0, 0.0), em=size * hscale))
+            char_index += 1
+
             gs.tm = mat_mul((1, 0, 0, 1, adv * hscale, 0), gs.tm)
             full = mat_mul(
                 mat_mul((size * hscale, 0, 0, size, 0, gs.rise), gs.tm),
@@ -1081,7 +1088,8 @@ def redact_page_content(doc, page_ref, rects):
 
     return b"\n".join(out), xobj_out
 
-def _rewrite_text(data, killed, font_bytes=None, killed_ops=None, inserts=None):
+def _rewrite_text(data, killed, font_bytes=None, killed_ops=None, inserts=None,
+                  advs=None):
     tokens = tokenize(data)
     out = bytearray()
     operand_start = None
@@ -1134,8 +1142,13 @@ def _rewrite_text(data, killed, font_bytes=None, killed_ops=None, inserts=None):
             if not has_kill:
                 _emit_range(out, tokens, ops_start, i + 1)
             else:
-                rebuilt = _rebuild_text_op(
-                    tokens, ops_start, i, op_index, killed, cur_nb)
+                rebuilt = None
+                if advs:
+                    rebuilt = _rebuild_text_op_adv(
+                        tokens, ops_start, i, op_index, killed, cur_nb, advs)
+                if rebuilt is None:
+                    rebuilt = _rebuild_text_op(
+                        tokens, ops_start, i, op_index, killed, cur_nb)
                 if rebuilt is not None:
                     out += rebuilt + b" "
             operand_start = None
@@ -1168,6 +1181,68 @@ def _emit_range(out, tokens, i0, i1):
     for t in tokens[i0:i1]:
         out += t if isinstance(t, bytes) else str(t).encode("latin-1")
         out += b" "
+
+def _rebuild_text_op_adv(tokens, ops_start, op_i, op_index, killed, nbytes,
+                         advs):
+    op = tokens[op_i].decode("latin-1")
+    if op not in ("Tj", "TJ"):
+        return None
+
+    if op == "TJ":
+        arr, _ni = _read_array(tokens, _index_of(tokens, ops_start, op_i))
+        parts = []
+        for item in arr:
+            if isinstance(item, list):
+                parts.extend((c, True) for c in item)
+            elif isinstance(item, (int, float)):
+                parts.append((item, False))
+            else:
+                parts.extend((c, True) for c in _string_codes(item, nbytes))
+    else:
+        str_tok = None
+        for k in range(op_i - 1, ops_start - 1, -1):
+            t = tokens[k]
+            if t.startswith(b"(") or (t.startswith(b"<") and
+                                      not t.startswith(b"<<")):
+                str_tok = t
+                break
+        if str_tok is None:
+            return None
+        parts = [(c, True) for c in _string_codes(str_tok, nbytes)]
+
+    items = []
+    buf = []
+    pending = 0.0
+    ci = 0
+    any_kill = False
+    for val, is_text in parts:
+        if not is_text:
+            pending += float(val)
+            continue
+        idx = ci
+        ci += 1
+        if (op_index, idx) in killed:
+            any_kill = True
+            info = advs.get((op_index, idx))
+            if info is None or not info[1]:
+                return None
+            pending -= 1000.0 * info[0] / info[1]
+            continue
+        if pending:
+            if buf:
+                items.append(buf)
+                buf = []
+            items.append(pending)
+            pending = 0.0
+        buf.append(val)
+    if buf:
+        items.append(buf)
+    if pending:
+        items.append(pending)
+
+    if not any_kill or not items:
+        return None
+    return _serialize_tj_array(items, nbytes) + b" TJ"
 
 def _rebuild_text_op(tokens, ops_start, op_i, op_index, killed, nbytes=1):
     op = tokens[op_i].decode("latin-1")
@@ -1543,17 +1618,21 @@ def apply_text_replace(src_path, out_path, replacements, clean_meta=True):
             glyphs = interp.glyphs
 
         all_killed = set()
+        advs = {}
         anchors = []
         for rect, txt in items:
-            hit = [g for g in glyphs if g.intersects(rect)]
+            hit = [g for g in glyphs
+                   if g.tag is None and g.intersects(rect)]
             if not hit:
                 raise ValueError("第 %d 页的替换区域没有框到任何文字"
                                  % (pidx + 1))
             all_killed |= {(g.op_index, g.char_index) for g in hit}
+            for g in hit:
+                advs[(g.op_index, g.char_index)] = (g.adv, g.em)
             anchor = min(hit, key=lambda g: (g.op_index, g.char_index))
             anchors.append((anchor, txt))
 
-        del_content = _rewrite_text(content, all_killed, font_bytes)
+        del_content = _rewrite_text(content, all_killed, font_bytes, advs=advs)
 
         page_fonts = {}
         if isinstance(resources, dict):
@@ -1598,13 +1677,13 @@ def apply_text_replace(src_path, out_path, replacements, clean_meta=True):
         if cjk_subset is not None:
             new_builder.set_cid_font(cjk_ref, cjk_subset)
         for anchor, alias, raw in reused:
-            base = anchor.y0 + 0.2 * (anchor.font_size or 12.0)
-            new_builder.raw_text(anchor.x0, base, raw,
+            bx, by = anchor.base
+            new_builder.raw_text(bx, by, raw,
                                  anchor.font_size or 12.0, alias)
             new_builder.fonts[alias] = page_fonts[alias]
         for anchor, txt in fallback:
-            anchor_baseline = anchor.y0 + 0.2 * (anchor.font_size or 12.0)
-            new_builder.text(anchor.x0, anchor_baseline, txt,
+            anchor_baseline = anchor.base
+            new_builder.text(anchor_baseline[0], anchor_baseline[1], txt,
                             anchor.font_size or 12.0, (0, 0, 0))
         new_stream_bytes = new_builder.to_bytes()
 

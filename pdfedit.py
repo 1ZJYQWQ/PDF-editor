@@ -2759,10 +2759,12 @@ def normalize_pages(src_path, out_path, spec=None, password=b"", security=None):
         dx = (tw - ow * k) / 2.0
         dy = (th - oh * k) / 2.0
 
-        mx0, my0 = media[0], media[1]
+        bx, by = box[0], box[1]
         data = pdfredact.read_page_content(doc, ref)
-        new = (b"q\n" + ("%.6f 0 0 %.6f %.6f %.6f cm\n"
-                         % (k, k, dx - mx0 * k, dy - my0 * k)).encode("ascii")
+        new = (b"q\n" + ("%.6f %.6f %.6f %.6f re W n\n"
+                         % (bx, by, ow, oh)).encode("ascii")
+               + ("%.6f 0 0 %.6f %.6f %.6f cm\n"
+                  % (k, k, dx - bx * k, dy - by * k)).encode("ascii")
                + data + b"\nQ\n")
         page["Contents"] = [doc.new_obj(({"Length": len(new)}, new))]
         page["MediaBox"] = [0.0, 0.0, tw, th]
@@ -2780,8 +2782,8 @@ def normalize_pages(src_path, out_path, spec=None, password=b"", security=None):
                 v = [_num(x) for x in r]
                 ax0, ay0 = min(v[0], v[2]), min(v[1], v[3])
                 ax1, ay1 = max(v[0], v[2]), max(v[1], v[3])
-                ad["Rect"] = [(ax0 - mx0) * k + dx, (ay0 - my0) * k + dy,
-                              (ax1 - mx0) * k + dx, (ay1 - my0) * k + dy]
+                ad["Rect"] = [(ax0 - bx) * k + dx, (ay0 - by) * k + dy,
+                              (ax1 - bx) * k + dx, (ay1 - by) * k + dy]
         touched += 1
 
     if not touched:

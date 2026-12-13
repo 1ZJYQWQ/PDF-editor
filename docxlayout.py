@@ -565,6 +565,27 @@ class Flow:
         ml, mr, mt, mb = t.cell_mar
         return Frame(left + ml, left + w - mr, y + mt, y + height - mb), w
 
+    def _row_height(self, t, row, widths, x0):
+        ci = 0
+        need = row.height
+        for cell in row.cells:
+            sub, _w = self._cell_frame(t, widths, ci, cell.span, x0,
+                                       self.y, 0.0, row)
+            sub.bottom = BIG
+            if cell.vmerge == "continue":
+                ci += cell.span
+                continue
+            h = self._measure(cell.blocks, sub)
+            need = max(need, h + t.cell_mar[2] + t.cell_mar[3])
+            ci += cell.span
+        return max(need, self.m.natural(10.5))
+
+    def _repeat_header(self, t, hdr, widths, x0):
+        for row in hdr:
+            need = self._row_height(t, row, widths, x0)
+            self._draw_row(t, row, widths, x0, need)
+            self.y += need
+
     def _layout_table(self, t, frame):
         widths = self._col_widths(t, frame)
         total = sum(widths)
@@ -574,24 +595,28 @@ class Flow:
         elif t.align == "right":
             x0 = frame.x1 - total
 
+        hdr = []
         for row in t.rows:
-            ci = 0
-            need = row.height
-            for cell in row.cells:
-                sub, w = self._cell_frame(t, widths, ci, cell.span, x0,
-                                          self.y, 0.0, row)
-                sub.bottom = BIG
-                if cell.vmerge == "continue":
-                    ci += cell.span
-                    continue
-                h = self._measure(cell.blocks, sub)
-                need = max(need, h + t.cell_mar[2] + t.cell_mar[3])
-                ci += cell.span
-            need = max(need, self.m.natural(10.5))
+            if getattr(row, "header", False):
+                hdr.append(row)
+            else:
+                break
+        if len(hdr) == len(t.rows):
+            hdr = []
+        hdr_h = sum(self._row_height(t, r, widths, x0) for r in hdr) if hdr else 0.0
 
-            if self.y + need > frame.bottom + TOL and not self._page_fresh():
+        done = set()
+        for row in t.rows:
+            need = self._row_height(t, row, widths, x0)
+            key = (id(self.cur), id(self.frame))
+            if (self.y + need > frame.bottom + TOL and not self._page_fresh()
+                    and key not in done):
                 self._break_page()
-                self.y = self.frame.top
+                frame = self.frame
+                self.y = frame.top
+                if hdr and frame.top + hdr_h + need <= frame.bottom + TOL:
+                    self._repeat_header(t, hdr, widths, x0)
+                    done.add((id(self.cur), id(self.frame)))
             self._draw_row(t, row, widths, x0, need)
             self.y += need
         self.y += 3.0

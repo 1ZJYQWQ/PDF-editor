@@ -1,0 +1,283 @@
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+CDP = os.path.join(HERE, "cdp.mjs")
+SAMPLE = os.path.join(HERE, "sample.pdf")
+ANNOT = os.path.join(HERE, "annot.pdf")
+
+SERVER = r"""
+import functools, http.server, os, sys
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+        ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".pdf": "application/pdf", ".png": "image/png"}
+class H(http.server.SimpleHTTPRequestHandler):
+    # ★ http.server 的 guess_type 必须返回**字符串**（不是 mimetypes 的二元组），
+    #   返回元组会让响应头残缺、模块 MIME 变空，页面一片空白。
+    def guess_type(self, path):
+        return MIME.get(os.path.splitext(path)[1].lower(), "application/octet-stream")
+    def log_message(self, fmt, *a):
+        sys.stderr.write("REQ %s\n" % (fmt % a))
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])),
+    functools.partial(H, directory=sys.argv[1])).serve_forever()
+"""
+
+def make_annot_pdf(path):
+    content = b"BT /F1 16 Tf 60 250 Td (Annotation popup test) Tj ET"
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] "
+         b"/Resources << /Font << /F1 5 0 R >> >> "
+         b"/Contents 4 0 R /Annots [6 0 R] >>"),
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        (b"<< /Type /Annot /Subtype /Square /Rect [60 170 240 220] "
+         b"/C [1 0.82 0.2] /Border [0 0 2] "
+         b"/Contents (This is the annotation popup content.) /T (Reviewer) /F 4 >>"),
+    ]
+    out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n" % (len(objs) + 1)
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+            % (len(objs) + 1, xref))
+    with open(path, "wb") as f:
+        f.write(out)
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+def run_cdp(url, expr, shot, timeout="30000"):
+    r = subprocess.run(["node", CDP, url, expr, shot, timeout],
+                       capture_output=True, text=True, timeout=200)
+    if not r.stdout.strip():
+        raise RuntimeError("CDP 没输出：" + r.stderr[-400:])
+    return json.loads(r.stdout)
+
+EXPR_VIEWER = r"""
+(async () => {
+  const R = document.documentElement;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (R.dataset.ready !== '1') return 'PENDING';
+  if (R.dataset.probe) return R.dataset.probe;
+
+  const out = {};
+  const st = __pdfviewer.state;
+  out.pages = st.numPages;
+  const c = document.querySelector('.page canvas');
+  out.canvas = c ? [c.width, c.height] : null;
+  out.spans = document.querySelectorAll('.textLayer span').length;
+  out.thumbs = document.querySelectorAll('.thumb').length;
+  // pdf.js 会把缓冲区 transfer 给 worker；留给自己的必须是完整副本，
+  // 否则"下载"会得到一个 0 字节的文件（踩过）
+  out.bytes = __pdfviewer.state.bytes?.byteLength || 0;
+
+  // Ctrl+滚轮：应当被页面接管（defaultPrevented=true）且缩放值变大
+  const before = st.scale;
+  const ev = new WheelEvent('wheel',
+    { deltaY: -240, ctrlKey: true, bubbles: true, cancelable: true });
+  document.getElementById('stage').dispatchEvent(ev);
+  await sleep(150);
+  out.ctrlWheel = {
+    prevented: ev.defaultPrevented,
+    before: +before.toFixed(3),
+    after: +st.scale.toFixed(3),
+  };
+  R.dataset.probe = JSON.stringify(out);
+  return R.dataset.probe;
+})()
+"""
+
+EXPR_ANNOT = r"""
+(async () => {
+  const R = document.documentElement;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  if (R.dataset.ready !== '1') {
+    if (R.dataset.stage !== 'opened') {
+      if (R.dataset.stage !== 'opening') {
+        R.dataset.stage = 'opening';
+        const buf = await fetch('/test/annot.pdf').then((r) => r.arrayBuffer());
+        await __pdfpopup.openBytes(buf, 'annot.pdf');
+        R.dataset.stage = 'opened';
+      }
+    }
+    return 'PENDING';
+  }
+  if (R.dataset.probe) return R.dataset.probe;
+
+  const out = {};
+  const sec = document.querySelector('.popupAnnotation');
+  out.section = !!sec;
+  out.bytes = __pdfpopup.state.bytes?.byteLength || 0;
+  const trigger = document.querySelector('.annotationLayer .popupTriggerArea')
+    || document.querySelector('.annotationLayer section[data-annotation-id]');
+  out.trigger = !!trigger;
+  if (!sec || !trigger) { R.dataset.probe = JSON.stringify(out); return R.dataset.probe; }
+
+  const click = () => trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+  // 1) 点注释 → 弹窗出现
+  click();
+  await sleep(150);
+  const pop = sec.querySelector('.popup');
+  out.openByClick = !!(pop && !sec.hidden);
+  if (pop) {
+    const page = document.querySelector('.page');
+    const pr = page.getBoundingClientRect();
+    const r = pop.getBoundingClientRect();
+    const cs = getComputedStyle(pop);
+    out.popupBox = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+    out.pageBox = [Math.round(pr.left), Math.round(pr.top), Math.round(pr.width), Math.round(pr.height)];
+    out.insidePage = r.left >= pr.left - 1 && r.right <= pr.right + 1
+      && r.top >= pr.top - 1 && r.bottom <= pr.bottom + 1;
+    out.sized = r.width > 60 && r.height > 24;
+    out.radius = cs.borderRadius;
+    out.shadow = cs.boxShadow !== 'none';
+    out.hasClose = !!pop.querySelector('.popupClose');
+    out.text = ((pop.querySelector('.popupContent') || {}).textContent || '').trim().slice(0, 60);
+  }
+
+  // 2) 点页面空白 → 关闭
+  document.querySelector('.page').dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, clientX: 3, clientY: 3 }));
+  await sleep(150);
+  out.closeByOutside = sec.hidden === true;
+
+  // 3) 再打开 → Esc 关闭
+  click();
+  await sleep(150);
+  out.reopened = sec.hidden === false;
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await sleep(150);
+  out.closeByEsc = sec.hidden === true;
+
+  // 4) 关了还能再开（"钉住"的内部状态没被打坏）
+  click();
+  await sleep(150);
+  out.reopenAgain = sec.hidden === false;
+
+  R.dataset.probe = JSON.stringify(out);
+  return R.dataset.probe;
+})()
+"""
+
+EXPR_HANDOFF = r"""
+(async () => {
+  const R = document.documentElement;
+  if (R.dataset.ho) return R.dataset.ho;
+
+  const m = await import('/store.js');
+
+  // 1) 存一份真 PDF 到 IndexedDB，再取回来 —— 这是「在标签页打开」的实际路径
+  const buf = await fetch('/test/sample.pdf').then((r) => r.arrayBuffer());
+  const key = await m.putHandoff(buf, 'sample.pdf');
+  const rec = await m.takeHandoff(key);
+  const again = await m.takeHandoff(key);      // 一次性：第二次必须取不到
+
+  const out = {
+    size: rec?.bytes?.byteLength || 0,
+    same: buf.byteLength,
+    name: rec?.name || '',
+    once: again === null,
+  };
+
+  // 2) 取回来的字节能被查看器直接吃下（viewer 的 ?from=idb 就是这两行）
+  if (rec) {
+    await __pdfpopup.openBytes(rec.bytes, rec.name, 'local:' + rec.name);
+    out.pages = __pdfpopup.state.numPages;
+  }
+
+  R.dataset.ho = JSON.stringify(out);
+  return R.dataset.ho;
+})()
+"""
+
+def main():
+    if not os.path.exists(SAMPLE):
+        print("缺少样本：", SAMPLE)
+        return 1
+    make_annot_pdf(ANNOT)
+
+    port = free_port()
+    log = open(os.path.join(HERE, "_server.log"), "w")
+    srv = subprocess.Popen([sys.executable, "-c", SERVER, ROOT, str(port)],
+                           stdout=log, stderr=log)
+    base = "http://127.0.0.1:%d" % port
+    results = {}
+    ok_all = True
+    try:
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(base + "/viewer.html", timeout=1)
+                break
+            except Exception:
+                time.sleep(0.2)
+
+        j = run_cdp(base + "/viewer.html?file=/test/sample.pdf",
+                    EXPR_VIEWER, os.path.join(HERE, "selftest-viewer.png"))
+        st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
+        ok = bool(st and st["pages"] >= 1 and st["canvas"] and st["canvas"][0] > 100
+                  and st["spans"] > 0 and st.get("bytes", 0) > 500
+                  and st["ctrlWheel"]["prevented"]
+                  and st["ctrlWheel"]["after"] > st["ctrlWheel"]["before"])
+        results["A 完整查看器"] = (ok, st or j)
+        ok_all &= ok
+
+        run_cdp(base + "/popup.html", "'ok'",
+                os.path.join(HERE, "selftest-popup-empty.png"), "4000")
+
+        j = run_cdp(base + "/popup.html", EXPR_ANNOT,
+                    os.path.join(HERE, "selftest-popup.png"))
+        st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
+        ok = bool(st and st.get("section") and st.get("trigger")
+                  and st.get("bytes", 0) > 500
+                  and st.get("openByClick") and st.get("sized")
+                  and st.get("insidePage") and st.get("hasClose")
+                  and st.get("closeByOutside") and st.get("reopened")
+                  and st.get("closeByEsc") and st.get("reopenAgain"))
+        results["B 浮窗 + 注释弹窗"] = (ok, st or j)
+        ok_all &= ok
+
+        j = run_cdp(base + "/popup.html", EXPR_HANDOFF, "", "25000")
+        st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
+        ok = bool(st and st.get("size") == st.get("same") and st.get("size", 0) > 500
+                  and st.get("name") == "sample.pdf" and st.get("once")
+                  and st.get("pages", 0) >= 1)
+        results["C 浮窗→标签页交接"] = (ok, st or j)
+        ok_all &= ok
+
+        for name, (ok, data) in results.items():
+            print("\n== %s：%s" % (name, "通过" if ok else "不通过"))
+            print(json.dumps(data, ensure_ascii=False, indent=1))
+
+        print("\n截图：", os.path.join(HERE, "selftest-viewer.png"),
+              "/", os.path.join(HERE, "selftest-popup.png"))
+        return 0 if ok_all else 1
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=5)
+        except Exception:
+            srv.kill()
+        log.close()
+
+if __name__ == "__main__":
+    sys.exit(main())

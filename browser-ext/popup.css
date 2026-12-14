@@ -1,0 +1,254 @@
+:root {
+  --bg-app: #f4f4f5;
+  --bg-toolbar: #ffffff;
+  --bg-canvas-area: #ebebed;
+  --bg-hover: #f0f0f2;
+  --bg-active: #e4e4e7;
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #a1a1aa;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --shadow-page: 0 1px 3px rgba(0, 0, 0, 0.10), 0 6px 18px rgba(0, 0, 0, 0.06);
+  --top-h: 42px;
+  --bottom-h: 38px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  width: 400px;
+  height: 580px;
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font: 13px/1.45 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+body { position: relative; }
+
+.top {
+  height: var(--top-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--bg-toolbar);
+  border-bottom: 1px solid var(--border);
+}
+
+.top button {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.top button:hover:not(:disabled) { background: var(--bg-hover); }
+.top button:active:not(:disabled) { background: var(--bg-active); }
+.top button:disabled { opacity: 0.35; cursor: default; }
+
+#open { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+#open:hover { background: #e2edff; }
+
+.top .ghost { width: 28px; padding: 0; font-size: 15px; }
+
+.top .name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.top .name:not(.has-file) { color: var(--text-muted); }
+
+#stage {
+  position: absolute;
+  top: var(--top-h);
+  left: 0;
+  right: 0;
+  bottom: var(--bottom-h);
+  overflow: auto;
+  background: var(--bg-canvas-area);
+  overscroll-behavior: contain;
+}
+
+#pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 100%;
+  padding: 12px 0 16px;
+}
+
+.page {
+  position: relative;
+  background: #fff;
+  box-shadow: var(--shadow-page);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.page > canvas { display: block; }
+.page .skeleton {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  background: #fff;
+}
+
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+.textLayer span, .textLayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+.textLayer ::selection { background: rgba(37, 99, 235, 0.28); }
+
+.annotationLayer { position: absolute; inset: 0; z-index: 3; }
+.annotationLayer section { position: absolute; transform-origin: 0 0; }
+.annotationLayer a { display: block; width: 100%; height: 100%; }
+.annotationLayer .linkAnnotation > a:hover { background: rgba(37, 99, 235, 0.12); }
+.annotationLayer .highlightAnnotation { opacity: 0.45; mix-blend-mode: multiply; border-radius: 2px; }
+.annotationLayer .underlineAnnotation, .annotationLayer .strikeoutAnnotation { height: 2px !important; }
+
+#empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+#empty .drop {
+  width: 100%;
+  max-height: 100%;
+  padding: 46px 20px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--text-muted);
+  text-align: center;
+}
+#empty .big { margin: 10px 0 0; font-size: 14px; color: var(--text-secondary); }
+#empty .sub { margin: 2px 0 14px; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+#empty .primary {
+  height: 30px;
+  padding: 0 16px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#empty .primary:hover { filter: brightness(1.06); }
+body.has-doc #empty { display: none; }
+
+.bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--bottom-h);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  background: var(--bg-toolbar);
+  border-top: 1px solid var(--border);
+}
+
+.bottom button {
+  height: 26px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.bottom button:hover:not(:disabled) { background: var(--bg-hover); }
+.bottom button:disabled { opacity: 0.3; cursor: default; }
+.bottom button.on { background: var(--accent-soft); color: var(--accent); }
+.bottom .zoom { min-width: 46px; color: var(--text-secondary); }
+.bottom .grow { flex: 1; }
+
+#pageNo {
+  width: 38px;
+  height: 26px;
+  text-align: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  -moz-appearance: textfield;
+}
+#pageNo::-webkit-outer-spin-button,
+#pageNo::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+#pageCount { color: var(--text-muted); font-size: 12px; user-select: none; white-space: nowrap; }
+
+#toast {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--bottom-h) + 10px);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(24, 24, 27, 0.92);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.5;
+  z-index: 20;
+}
+
+#progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  width: 0;
+  background: var(--accent);
+  z-index: 30;
+  transition: width 0.18s ease;
+}
+
+body.dragging #empty .drop { border-color: var(--accent); background: var(--accent-soft); }

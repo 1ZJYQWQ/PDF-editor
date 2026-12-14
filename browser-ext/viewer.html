@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF 查看器</title>
+<link rel="stylesheet" href="viewer.css">
+<link rel="stylesheet" href="annot.css">
+</head>
+<body>
+<header class="bar">
+  <button id="openBtn" title="打开本地 PDF">打开文件</button>
+  <span class="sep"></span>
+  <button id="prev" title="上一页（←）">‹</button>
+  <input id="pageNo" type="number" min="1" value="1" aria-label="页码">
+  <span id="pageCount">/ 0</span>
+  <button id="next" title="下一页（→）">›</button>
+  <span class="sep"></span>
+  <button id="zoomOut" title="缩小（-）">−</button>
+  <span id="zoomLabel" title="点击复位到 100%">100%</span>
+  <button id="zoomIn" title="放大（+）">+</button>
+  <button id="fitWidth" title="适应宽度">适宽</button>
+  <button id="fitPage" title="整页">整页</button>
+  <button id="rotate" title="顺时针旋转 90°">旋转</button>
+  <span class="grow"></span>
+  <span class="searchbox">
+    <input id="search" type="search" placeholder="搜索（Ctrl+F）" aria-label="搜索">
+    <span id="hits"></span>
+  </span>
+  <button id="toggleSide" title="缩略图 / 目录">侧栏</button>
+  <button id="invert" title="反色">反色</button>
+  <button id="print" title="打印">打印</button>
+  <button id="download" title="下载">下载</button>
+</header>
+<aside id="side" hidden>
+  <div class="tabs">
+    <button data-tab="thumbs" class="on">缩略图</button>
+    <button data-tab="outline">目录</button>
+  </div>
+  <div id="thumbs" class="pane"></div>
+  <div id="outline" class="pane" hidden></div>
+</aside>
+<main id="stage">
+  <div id="pages"></div>
+  <div id="empty">
+    <p class="big">把 PDF 拖进来</p>
+    <p>或者点左上角「打开文件」<br>装了扩展后，浏览器里点开 .pdf 链接会自动进这里</p>
+  </div>
+</main>
+<input id="filePicker" type="file" accept="application/pdf,.pdf" hidden>
+<div id="toast" hidden></div>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+.annotationLayer .popupAnnotation {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 50;
+}
+
+.annotationLayer .popupAnnotation[hidden] { display: none; }
+
+.annotationLayer .popupTriggerArea { cursor: pointer; }
+.annotationLayer .highlightArea { border-radius: 2px; }
+.annotationLayer .popupTriggerArea:hover,
+.annotationLayer .highlightArea:hover { background: rgba(37, 99, 235, 0.10); }
+
+.annotationLayer .popup {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 9px 26px 10px 11px;
+  border: 1px solid #d4d4d8;
+  border-radius: 10px;
+  background: #fff;
+  color: #18181b;
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.08);
+  pointer-events: auto;
+  z-index: 1;
+  overscroll-behavior: contain;
+}
+.annotationLayer .popup[hidden] { display: none; }
+
+.annotationLayer .popup .header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 5px;
+  padding: 0 0 5px;
+  border-bottom: 1px solid #f1f1f3;
+}
+.annotationLayer .popup .header h1 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #18181b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.annotationLayer .popup .popupDate {
+  flex: none;
+  color: #a1a1aa;
+  font-size: 11px;
+}
+.annotationLayer .popup .popupContent {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #27272a;
+  user-select: text;
+}
+.annotationLayer .popup .richText { white-space: pre-wrap; }
+
+.annotationLayer .popup .popupClose {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #a1a1aa;
+  font: inherit;
+  font-size: 15px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.annotationLayer .popup .popupClose:hover { background: #f0f0f2; color: #18181b; }

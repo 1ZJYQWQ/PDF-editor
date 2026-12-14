@@ -143,6 +143,13 @@ def _page_stream(page, subset, missing, img_map=None):
             ops.append("1 0 0 1 %.3f %.3f Tm" % (it.x, h - it.y))
         ops.append("<%s> Tj" % enc.hex().upper())
         ops.append("ET")
+
+    for (x, y, w, hh, data) in getattr(page, "images_front", ()):
+        ent = img_map.get(_img_key(data)) if img_map else None
+        if not ent or w <= 0 or hh <= 0:
+            continue
+        ops.append("q %.3f 0 0 %.3f %.3f %.3f cm /%s Do Q"
+                   % (w, hh, x, h - y - hh, ent[0]))
     return ("\n".join(ops)).encode("latin-1")
 
 def _embed(doc, subset, chars):
@@ -179,7 +186,8 @@ def build(doc, pages, m, out_path):
     img_map = {}
     skipped_img = 0
     for page in pages:
-        for (_x, _y, _w, _h, data) in page.images:
+        for (_x, _y, _w, _h, data) in list(page.images) + list(
+                getattr(page, "images_front", ())):
             key = _img_key(data)
             if key in img_map:
                 continue

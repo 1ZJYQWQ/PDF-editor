@@ -87,7 +87,8 @@ _HL = {
 class Run:
 
     __slots__ = ("text", "size", "bold", "italic", "underline", "strike",
-                 "color", "hl", "vert", "field", "rstyle", "hr", "image")
+                 "color", "hl", "vert", "field", "rstyle", "hr", "image",
+                 "anchor")
 
     def __init__(self):
         self.text = ""
@@ -103,12 +104,13 @@ class Run:
         self.rstyle = None
         self.hr = None
         self.image = None
+        self.anchor = None
 
 class Para:
 
     __slots__ = ("runs", "align", "left", "right", "first", "before", "after",
                  "line", "rule", "keep_next", "page_break_before", "outline",
-                 "snap", "tabs", "style_id", "number", "mark_size")
+                 "snap", "tabs", "style_id", "number", "mark_size", "anchors")
 
     def __init__(self):
         self.runs = []
@@ -128,6 +130,7 @@ class Para:
         self.style_id = None
         self.number = None
         self.mark_size = 10.5
+        self.anchors = []
 
     def plain(self):
         return "".join(r.text for r in self.runs)
@@ -759,13 +762,12 @@ def _read_doc_media(pkg, ctx):
 
 def _read_drawing(el, ctx):
     inline = el.find(".//" + WP + "inline")
-    if inline is None:
-        if el.find(".//" + WP + "anchor") is not None:
-            ctx.doc.note("浮动图片（文字环绕）：暂不支持，已跳过")
+    node = inline if inline is not None else el.find(".//" + WP + "anchor")
+    if node is None:
         return None
 
     w = h = 0.0
-    ext = inline.find(WP + "extent")
+    ext = node.find(WP + "extent")
     if ext is not None:
         try:
             w = int(ext.get("cx") or 0) / EMU
@@ -776,13 +778,69 @@ def _read_drawing(el, ctx):
         ctx.doc.note("图片：没有尺寸信息，已跳过")
         return None
 
-    blip = inline.find(".//" + A + "blip")
+    blip = node.find(".//" + A + "blip")
     rid = blip.get(R + "embed") if blip is not None else None
     data, name = ctx.doc.media.get(rid, (None, None)) if rid else (None, None)
     if not data:
         ctx.doc.note("图片：找不到图像数据，已跳过")
         return None
-    return {"w": w, "h": h, "data": data, "ext": name}
+
+    img = {"w": w, "h": h, "data": data, "ext": name}
+    if inline is None:
+        img["anchor"] = _read_anchor(node)
+    return img
+
+def _read_anchor(el):
+    def _pos(node, default_rel):
+        if node is None:
+            return {"rel": default_rel, "off": 0.0, "align": ""}
+        off = 0.0
+        no = node.find(WP + "posOffset")
+        if no is not None and (no.text or "").strip():
+            try:
+                off = int(no.text) / EMU
+            except ValueError:
+                off = 0.0
+        na = node.find(WP + "align")
+        return {"rel": (node.get("relativeFrom") or default_rel),
+                "off": off,
+                "align": (na.text or "").strip() if na is not None else ""}
+
+    wraps = {"wrapNone": "none", "wrapSquare": "square",
+             "wrapTight": "tight", "wrapThrough": "through",
+             "wrapTopAndBottom": "topAndBottom"}
+    wrap, side = "none", "bothSides"
+    dist = [0.0, 0.0, 0.0, 0.0]
+    for tag, name in wraps.items():
+        node = el.find(WP + tag)
+        if node is None:
+            continue
+        wrap = name
+        side = node.get("wrapText") or "bothSides"
+        for i, k in enumerate(("distT", "distB", "distL", "distR")):
+            try:
+                dist[i] = int(node.get(k) or 0) / EMU
+            except ValueError:
+                dist[i] = 0.0
+        break
+
+    hpos = _pos(el.find(WP + "positionH"), "margin")
+    vpos = _pos(el.find(WP + "positionV"), "paragraph")
+
+    return {
+        "h": hpos,
+        "v": vpos,
+        "wrap": wrap,
+        "side": side,
+        "dist": dist,
+        "behind": el.get("behindDoc") == "1",
+        "fixed": hpos["rel"] in ("page", "margin", "leftMargin",
+                                 "rightMargin", "insideMargin",
+                                 "outsideMargin"),
+    }
+
+def _pos_rel(node, default):
+    return (node.get("relativeFrom") or default) if node is not None else default
 
 def _vml_hr(el):
     for node in el.iter():
@@ -897,7 +955,10 @@ def _read_run(r, rbase, out, state, ctx):
                     run = Run()
                     run.text = ""
                     run.size = size
-                    run.image = img
+                    if img.get("anchor"):
+                        run.anchor = (img, img.pop("anchor"))
+                    else:
+                        run.image = img
                     out.append(run)
             else:
                 ctx.doc.note("图形对象（非图片）：已跳过")
@@ -999,6 +1060,14 @@ def _read_para(p, ctx):
             para.number = lab
 
     para.runs = _read_runs(p, ctx, rbase)
+    if any(getattr(r, "anchor", None) for r in para.runs):
+        keep = []
+        for r in para.runs:
+            if getattr(r, "anchor", None):
+                para.anchors.append(r.anchor)
+                continue
+            keep.append(r)
+        para.runs = keep
     return para
 
 def _read_blocks(parent, ctx, depth=0):

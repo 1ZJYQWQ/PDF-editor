@@ -35,7 +35,8 @@ class Item:
         return "Item(%.1f,%.1f,'%s')" % (self.x, self.y, self.text)
 
 class Page:
-    __slots__ = ("w", "h", "sect", "items", "fills", "strokes", "images", "no")
+    __slots__ = ("w", "h", "sect", "items", "fills", "strokes", "images", "no",
+                 "images_front")
 
     def __init__(self, w, h, sect, no):
         self.w = w
@@ -45,6 +46,7 @@ class Page:
         self.fills = []
         self.strokes = []
         self.images = []
+        self.images_front = []
         self.no = no
 
     def text(self):
@@ -80,6 +82,7 @@ class Flow:
         self.hint_mode = bool(getattr(doc, "hint_pages", 0))
         self.compress_punct = bool(getattr(doc, "compress_punct", False))
         self.locked = False
+        self.obs = []
 
     def new_page(self):
         if not self.emit:
@@ -91,6 +94,7 @@ class Flow:
         if self.col_frames:
             self.frame = self.col_frames[0]
         self.y = self.frame.top
+        self.obs = []
 
     def _page_fresh(self):
         return self.cur is not None and abs(self.y - self.frame.top) < 0.01
@@ -134,6 +138,121 @@ class Flow:
         x = fr.x0 + p.left + (p.first if idx == 0 else 0.0)
         return max(x, fr.x0)
 
+    def _anchor_rect(self, im, an, fr, para_top):
+        sect = self.sect
+        w, h = im["w"], im["h"]
+
+        hp = an.get("h") or {}
+        rel = hp.get("rel") or "margin"
+        off = hp.get("off") or 0.0
+        al = hp.get("align") or ""
+        if rel == "page":
+            b0, b1 = 0.0, sect.w
+        elif rel == "rightMargin":
+            b0, b1 = fr.x1 - w, fr.x1 - w
+            off = -off
+        elif rel in ("leftMargin", "insideMargin", "outsideMargin",
+                     "margin", "column", "character"):
+            b0, b1 = fr.x0, fr.x1
+        else:
+            b0, b1 = fr.x0, fr.x1
+        if al == "center":
+            x = b0 + (b1 - b0 - w) / 2.0
+        elif al == "right":
+            x = b1 - w - off
+        else:
+            x = b0 + off
+
+        vp = an.get("v") or {}
+        vrel = vp.get("rel") or "paragraph"
+        voff = vp.get("off") or 0.0
+        val = vp.get("align") or ""
+        if vrel == "page":
+            c0, c1 = 0.0, sect.h
+        elif vrel == "bottomMargin":
+            c0, c1 = fr.bottom - h, fr.bottom - h
+            voff = -voff
+        elif vrel in ("paragraph", "line", "character"):
+            c0, c1 = para_top, fr.bottom
+        else:
+            c0, c1 = fr.top, fr.bottom
+        if val == "center":
+            y = c0 + (c1 - c0 - h) / 2.0
+        elif val == "bottom":
+            y = c1 - h - voff
+        else:
+            y = c0 + voff
+        return x, y
+
+    def _place_anchors(self, p, fr):
+        anchors = getattr(p, "anchors", None)
+        if not anchors or not self.emit or self.cur is None or self.locked:
+            return
+        for im, an in anchors:
+            x, y = self._anchor_rect(im, an, fr, self.y)
+            w, h = im["w"], im["h"]
+            if w <= 0 or h <= 0:
+                continue
+            bucket = self.cur.images if an.get("behind") else \
+                self.cur.images_front
+            bucket.append((x, y, w, h, im["data"]))
+
+            wrap = an.get("wrap") or "none"
+            if wrap == "none":
+                continue
+            dT, dB, dL, dR = (an.get("dist") or [0.0, 0.0, 0.0, 0.0])
+            if wrap == "topAndBottom":
+                if y <= self.y + 1.0 and y + h + dB > self.y:
+                    self.y = min(fr.bottom, y + h + dB)
+                continue
+            self.obs.append({
+                "x0": x, "y0": y - dT, "x1": x + w, "y1": y + h + dB,
+                "wrap": wrap, "side": an.get("side") or "bothSides",
+                "distL": dL, "distR": dR,
+            })
+
+    def _wrap_bounds(self, fr, p, heights):
+        obs = [o for o in self.obs if o["y1"] > o["y0"]]
+        if not obs:
+            return None
+        bands = []
+        y = self.y
+        for h in heights:
+            bands.append((y, y + h))
+            y += h
+        if not bands:
+            return None
+
+        def bounds(no):
+            left = fr.x0 + p.left + (p.first if no == 0 else 0.0)
+            right = fr.x1 - p.right
+            if no < len(bands):
+                t0, t1 = bands[no]
+                for o in obs:
+                    if o["y1"] <= t0 or o["y0"] >= t1:
+                        continue
+                    if o["x1"] <= left or o["x0"] >= right:
+                        continue
+                    side = o.get("side") or "bothSides"
+                    dl = o.get("distL") or 0.0
+                    dr = o.get("distR") or 0.0
+                    if side == "left":
+                        nl, nr = left, min(right, o["x0"] - dl)
+                    elif side == "right":
+                        nl, nr = max(left, o["x1"] + dr), right
+                    else:
+                        room_l = o["x0"] - dl - left
+                        room_r = right - (o["x1"] + dr)
+                        if room_l >= room_r:
+                            nl, nr = left, min(right, o["x0"] - dl)
+                        else:
+                            nl, nr = max(left, o["x1"] + dr), right
+                    if nr - nl > max(6.0, p.mark_size * 0.6):
+                        left, right = nl, nr
+            return left, right
+
+        return bounds
+
     def _layout_para(self, p, frame):
         m = self.m
         fr = frame if self.locked else self.frame
@@ -154,11 +273,7 @@ class Flow:
         if p.number and lines:
             lines[0]["number"] = p.number
 
-        heights = []
-        for ln in lines:
-            h = self._line_height(self._line_size(ln, p), p)
-            imh = max([a[1] for a in ln["items"] if a[0] == "img"] or [0.0])
-            heights.append(max(h, imh))
+        heights = self._heights(lines, p)
 
         if not self._page_fresh():
             self.y += p.before
@@ -171,6 +286,21 @@ class Flow:
 
         if p.page_break_before and not self._page_fresh():
             self._break_page()
+
+        if getattr(p, "anchors", None):
+            cur_fr = frame if self.locked else self.frame
+            self._place_anchors(p, cur_fr)
+            bounds = self._wrap_bounds(cur_fr, p, heights)
+            for _ in range(2 if bounds is not None else 0):
+                lines = self._break(atoms, first_x, avail_left, right,
+                                    bounds=bounds)
+                if p.number and lines:
+                    lines[0]["number"] = p.number
+                heights = self._heights(lines, p)
+                nb = self._wrap_bounds(cur_fr, p, heights)
+                if nb is None:
+                    break
+                bounds = nb
 
         if self.hint_mode and not self.locked:
             for k in range(len(lines)):
@@ -229,7 +359,10 @@ class Flow:
         self.y += p.after
 
     def _place(self, ln, idx, total, fr, p, right, first_x, h):
-        ln["x"] = self._line_x(p, fr, idx)
+        if ln.get("wrap_right") is not None:
+            right = ln["wrap_right"]
+        else:
+            ln["x"] = self._line_x(p, fr, idx)
         self._draw_line(ln, fr, p, idx, total, right, first_x)
         self.y += h
         if ln.get("page") and idx < total - 1 and not self._page_fresh():
@@ -258,6 +391,14 @@ class Flow:
     def _line_size(self, ln, p):
         sizes = [a[4] for a in ln["items"] if a[0] not in ("space", "tab", "hr")]
         return max(sizes) if sizes else max(p.mark_size, 1.0)
+
+    def _heights(self, lines, p):
+        out = []
+        for ln in lines:
+            h = self._line_height(self._line_size(ln, p), p)
+            imh = max([a[1] for a in ln["items"] if a[0] == "img"] or [0.0])
+            out.append(max(h, imh))
+        return out
 
     def _draw_line(self, ln, frame, p, idx, total, right, first_x):
         m = self.m
@@ -439,21 +580,28 @@ class Flow:
                     atoms[k][0] = "punct_c"
             i = j
 
-    def _break(self, atoms, first_x, cont_x, right):
+    def _break(self, atoms, first_x, cont_x, right, bounds=None):
         lines = []
         cur = []
-        x = first_x
-        start = first_x
+        lim = bounds(0)[1] if bounds else right
+        x = bounds(0)[0] if bounds else first_x
+        start = x
         hang = 0
 
-        def flush(cut, nxt):
-            nonlocal cur, x, start, hang
+        def flush(cut, nxt=None):
+            nonlocal cur, x, start, hang, lim
             while cur and cur[-1][0] == "space":
                 x -= cur[-1][2]
                 cur.pop()
             lines.append({"items": cur, "x": start, "w": max(0.0, x - start),
                           "cut": cut})
+            if bounds is not None:
+                lines[-1]["wrap_right"] = lim
             cur = []
+            if nxt is None:
+                nxt = bounds(len(lines))[0] if bounds else cont_x
+            if bounds is not None:
+                lim = bounds(len(lines))[1]
             x = nxt
             start = nxt
             hang = 0
@@ -469,17 +617,17 @@ class Flow:
             a = atoms[i]
             kind = a[0]
             if kind == "page":
-                flush(True, cont_x)
+                flush(True)
                 lines[-1]["page"] = True
                 i += 1
                 continue
             if kind == "break":
-                flush(True, cont_x)
+                flush(True)
                 i += 1
                 continue
             if kind == "hr":
                 if cur:
-                    flush(True, cont_x)
+                    flush(True)
                 cur.append(a)
                 x += 0.0
                 i += 1
@@ -488,12 +636,12 @@ class Flow:
             if kind == "tab":
                 nx = next_tab(x)
                 w = max(0.0, nx - x)
-                if cur and x + w > right + TOL:
-                    flush(True, cont_x)
+                if cur and x + w > lim + TOL:
+                    flush(True)
                     nx = next_tab(x)
                     w = max(0.0, nx - x)
                 a[2] = w
-            if cur and x + w > right + TOL:
+            if cur and x + w > lim + TOL:
                 tail = a[1][0] if a[1] else ""
                 end = cur[-1][1][-1] if cur[-1][1] else ""
                 if tail and tail in NO_LINE_START and hang < MAX_HANG:
@@ -503,16 +651,17 @@ class Flow:
                     if end in NO_LINE_END and len(cur) > 1:
                         hold = cur.pop()
                         x -= hold[2]
-                    flush(True, cont_x)
+                    flush(True)
                     if hold is not None:
                         cur.append(hold)
                         x += hold[2]
             cur.append(a)
             x += w
             i += 1
-        flush(False, cont_x)
+        flush(False)
         if not lines:
-            lines.append({"items": [], "x": first_x, "w": 0.0, "cut": False})
+            lines.append({"items": [], "x": bounds(0)[0] if bounds else first_x,
+                          "w": 0.0, "cut": False})
         return lines
 
     def _break_page(self):

@@ -100,21 +100,33 @@
    **选不了字、拖动不跟手**（用户报"鼠标无法滑动"就是它）。只有真正的注释元素
    （`section` / `a` / 弹窗）恢复 `pointer-events:auto`。
 
+9. **选区蓝底高度 = 字体字面框（ascent+descent），不是 `line-height`**：pdf.js
+   文本层的 span 用通用名 `serif` / `sans-serif`，中文 Windows 的 Chrome 把它解析到
+   系统默认字体，字面框高达 **1.445em** → 选区蓝底比字高一截、压到上下行（参考文献
+   几行叠成一片）。改成 CSS `@font-face` + `src:local(...)` 钉到具体字体，并用
+   `ascent-override:85% / descent-override:20%` 把字面框压到 1.05em；`textfont.js`
+   在 `getTextContent()` 后把 `styles[*].fontFamily` 换成这些自定义族名
+   （pdf.js 用 canvas 量 ascent 比例摆 span，canvas 也认覆盖度量，基线自动对齐）。
+   ★ `line-height` 改不动选区框高度，只能改字体度量。
+
 ## 自测
 
 ```bash
 python test/selftest.py
 ```
 
-三个用例，判据都是硬的（任一不满足退出码 1）：
+用例，判据都是硬的（任一不满足退出码 1）：
 
 | 用例 | 检查 |
 |---|---|
 | A 完整查看器 | 页数、canvas 尺寸、文本层 span、**字节副本没被 detach**、Ctrl+滚轮被接管且缩放变大 |
 | B 浮窗 + 注释弹窗 | 浮窗能画页面；点注释出卡片（有尺寸/圆角/阴影/关闭按钮/不越出页面）；点空白关、`Esc` 关、关了还能再开 |
 | C 浮窗→标签页交接 | IndexedDB 存取的字节与原文件等长、名字对、**只能取一次**、取回的字节能被查看器直接打开 |
+| D 连续缩放不冲突 | 同步连调 6 次 `setScale` 不撞 canvas（无 `same canvas` 告警、最终页画完） |
+| E 标签页注释层 | 链接注释（`section.linkAnnotation a`）href/target 正确、方形批注在、弹窗能开；空白处点击穿透、注释处仍命中 |
+| F 选区蓝底贴字 | 紧行距三行 Times：span 用 `PDFText*`、选区框 ≈1.05em、相邻两行蓝底不重叠 |
 
-`test/annot.pdf` 由脚本现场生成（带一个方形批注），不依赖主程序的 Python 引擎。
+`test/annot.pdf`、`test/dense.pdf` 由脚本现场生成，不依赖主程序的 Python 引擎。
 `test/cdp.mjs` 是最小 CDP 客户端（不依赖 puppeteer），以后验界面也能用。
 
 ## 目录
@@ -125,6 +137,7 @@ background.js      装动态 DNR 规则：把 .pdf 主导航重定向到 viewer.
 popup.html/css/js  浮窗（点图标弹出，400×580）
 viewer.html/css/js 标签页里的完整查看器
 annot.js/css       注释弹窗：外部点击关闭 / Esc / 位置夹进页面 / 卡片样式
+textfont.js        文本层字体族映射（配合 CSS 的度量覆盖，压紧选区蓝底）
 store.js           浮窗 → 标签页的字节交接（IndexedDB，一次性）
 lib/               pdf.min.mjs + pdf.worker.min.mjs（与主程序同一份）
 icons/             gen_icons.py 生成，零依赖

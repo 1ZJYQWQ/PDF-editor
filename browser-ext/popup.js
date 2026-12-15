@@ -1,6 +1,7 @@
 import * as pdfjs from "./lib/pdf.min.mjs";
 import { putHandoff } from "./store.js";
 import { installAnnotationUX, createLinkService } from "./annot.js";
+import { patchTextStyles } from "./textfont.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   "./lib/pdf.worker.min.mjs", import.meta.url).href;
@@ -250,7 +251,7 @@ async function renderPage(n) {
     if (rec.gen !== gen) return;
 
     try {
-      const text = await page.getTextContent();
+      const text = patchTextStyles(await page.getTextContent());
       if (rec.gen !== gen) return;
       rec.textLayer.textContent = "";
       rec.textLayer.style.width = Math.round(vp.width) + "px";

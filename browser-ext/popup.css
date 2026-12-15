@@ -112,6 +112,28 @@ body { position: relative; }
   background: #fff;
 }
 
+@font-face {
+  font-family: "PDFTextSans";
+  src: local("Arial"), local("Helvetica"), local("Liberation Sans"), local("DejaVu Sans");
+  ascent-override: 85%;
+  descent-override: 20%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "PDFTextSerif";
+  src: local("Times New Roman"), local("Liberation Serif"), local("Tinos"), local("DejaVu Serif");
+  ascent-override: 85%;
+  descent-override: 20%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "PDFTextMono";
+  src: local("Courier New"), local("Liberation Mono"), local("DejaVu Sans Mono"), local("Consolas");
+  ascent-override: 85%;
+  descent-override: 20%;
+  line-gap-override: 0%;
+}
+
 .textLayer {
   position: absolute;
   inset: 0;

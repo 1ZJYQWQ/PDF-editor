@@ -11,6 +11,7 @@ ROOT = os.path.dirname(HERE)
 CDP = os.path.join(HERE, "cdp.mjs")
 SAMPLE = os.path.join(HERE, "sample.pdf")
 ANNOT = os.path.join(HERE, "annot.pdf")
+DENSE = os.path.join(HERE, "dense.pdf")
 
 SERVER = r"""
 import functools, http.server, os, sys
@@ -59,6 +60,36 @@ def make_annot_pdf(path):
     with open(path, "wb") as f:
         f.write(out)
 
+def make_dense_pdf(path):
+    content = (b"BT /F1 10 Tf 1 0 0 1 60 240 Tm "
+               b"(Kyunghyun Cho, Bart van Merrienboer, Caglar Gulcehre, "
+               b"Fethi Bougares, Holger Schwenk,) Tj "
+               b"0 -11.5 Td (and Yoshua Bengio. Learning phrase representations "
+               b"using rnn encoder-decoder for statistical) Tj "
+               b"0 -11.5 Td (machine translation. CoRR, abs/1406.1078, 2014.) Tj ET")
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 320] "
+         b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"),
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
+    ]
+    out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n" % (len(objs) + 1)
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += (b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+            % (len(objs) + 1, xref))
+    with open(path, "wb") as f:
+        f.write(out)
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -72,6 +103,40 @@ def run_cdp(url, expr, shot, timeout="30000"):
     if not r.stdout.strip():
         raise RuntimeError("CDP 没输出：" + r.stderr[-400:])
     return json.loads(r.stdout)
+
+EXPR_SEL = r"""
+(async () => {
+  const R = document.documentElement;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (R.dataset.ready !== '1') return 'PENDING';
+  if (R.dataset.sel) return R.dataset.sel;
+  await sleep(300);
+
+  const spans = [...document.querySelectorAll('.textLayer span')];
+  const rows = spans.map((sp) => {
+    const cs = getComputedStyle(sp);
+    const fs = parseFloat(cs.fontSize);
+    const range = document.createRange();
+    range.selectNodeContents(sp);
+    const rects = [...range.getClientRects()];
+    const r = rects[0] || { y: 0, height: 0 };
+    return {
+      ff: cs.fontFamily,
+      fs,
+      h: r.height,
+      ratio: +(r.height / fs).toFixed(3),
+      top: r.y, bottom: r.y + r.height,
+    };
+  });
+  // 相邻两行的选区框有没有上下重叠
+  let overlap = 0;
+  for (let i = 1; i < rows.length; i++) {
+    overlap = Math.max(overlap, rows[i - 1].bottom - rows[i].top);
+  }
+  R.dataset.sel = JSON.stringify({ rows, overlap: +overlap.toFixed(1) });
+  return R.dataset.sel;
+})()
+"""
 
 EXPR_VIEWER = r"""
 (async () => {
@@ -295,6 +360,7 @@ def main():
         print("缺少样本：", SAMPLE)
         return 1
     make_annot_pdf(ANNOT)
+    make_dense_pdf(DENSE)
 
     port = free_port()
     log = open(os.path.join(HERE, "_server.log"), "w")
@@ -363,6 +429,17 @@ def main():
                if "渲染失败" in w or "same canvas" in w]
         ok = bool(st and st.get("rendered") and not bad)
         results["D 连续缩放不冲突"] = (ok, dict(st or j, badWarns=bad))
+        ok_all &= ok
+
+        j = run_cdp(base + "/viewer.html?file=/test/dense.pdf",
+                    EXPR_SEL, os.path.join(HERE, "selftest-select.png"), "25000")
+        st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
+        rows = (st or {}).get("rows") or []
+        ok = bool(st and len(rows) >= 3
+                  and all("PDFText" in r.get("ff", "") for r in rows)
+                  and all(1.02 <= r.get("ratio", 0) <= 1.08 for r in rows)
+                  and st.get("overlap", 99) <= 0)
+        results["F 选区蓝底贴字"] = (ok, st or j)
         ok_all &= ok
 
         for name, (ok, data) in results.items():

@@ -1275,10 +1275,12 @@ function buildTextLayer(rec, textContent, viewport) {
   const frag = document.createDocumentFragment();
 
   const FAMILY = {
-    'sans-serif': '"Arial", "Helvetica", sans-serif',
-    'serif': '"Times New Roman", "Nimbus Roman", serif',
-    'monospace': '"Courier New", "Nimbus Mono PS", monospace',
+    'sans-serif': '"PDFTextSans", "Arial", "Helvetica", sans-serif',
+    'serif': '"PDFTextSerif", "Times New Roman", "Nimbus Roman", serif',
+    'monospace': '"PDFTextMono", "Courier New", "Nimbus Mono PS", monospace',
   };
+
+  const TEXT_METRIC_ASC = 0.825;
   const styles = textContent.styles || {};
 
   for (const item of textContent.items) {
@@ -1292,8 +1294,15 @@ function buildTextLayer(rec, textContent, viewport) {
     span.textContent = item.str;
 
     span.dataset.itemIndex = String(item.__idx);
-    span.style.left = tx[4] + 'px';
-    span.style.top = (tx[5] - fontHeight) + 'px';
+
+    const l = TEXT_METRIC_ASC * fontHeight;
+    if (angle === 0) {
+      span.style.left = tx[4] + 'px';
+      span.style.top = (tx[5] - l) + 'px';
+    } else {
+      span.style.left = (tx[4] + l * Math.sin(angle)) + 'px';
+      span.style.top = (tx[5] - l * Math.cos(angle)) + 'px';
+    }
     span.style.fontSize = fontHeight + 'px';
     const st = styles[item.fontName];
     const family = FAMILY[st && st.fontFamily] || FAMILY['sans-serif'];

@@ -240,6 +240,21 @@ EXPR_VIEWER_ANNOT = r"""
     await sleep(150);
     const sec = document.querySelector('.popupAnnotation');
     out.popup = !!(sec && !sec.hidden);
+    document.querySelector('.page').dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, clientX: 2, clientY: 2 }));
+    await sleep(80);
+  }
+  // 鼠标穿透：页面空白处 elementFromPoint 不能落在 annotationLayer 上（否则选不了字）
+  const pr = document.querySelector('.page').getBoundingClientRect();
+  const blank = document.elementFromPoint(pr.left + pr.width * 0.5, pr.top + pr.height * 0.82);
+  out.blankHit = blank ? (blank.tagName + (blank.className ? '.' + String(blank.className).split(' ')[0] : '')) : null;
+  out.blankBlocked = !!(blank && blank.closest && blank.closest('.annotationLayer'));
+  // 而注释区必须还能点到（可交互元素要 pointer-events:auto）
+  const sqr = document.querySelector('.annotationLayer .squareAnnotation');
+  if (sqr) {
+    const r = sqr.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    out.annHit = !!(hit && hit.closest && hit.closest('.annotationLayer'));
   }
   R.dataset.va = JSON.stringify(out);
   return R.dataset.va;
@@ -335,7 +350,9 @@ def main():
         st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
         ok = bool(st and st.get("link") and "example.com" in (st.get("href") or "")
                   and st.get("target") == "_blank" and st.get("square")
-                  and st.get("popup"))
+                  and st.get("popup")
+                  and st.get("blankBlocked") is False
+                  and st.get("annHit") is True)
         results["E 标签页注释层"] = (ok, st or j)
         ok_all &= ok
 

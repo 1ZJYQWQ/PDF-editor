@@ -221,8 +221,10 @@ body.with-side #stage { left: 208px; }
   position: absolute;
   inset: 0;
   z-index: 3;
+
+  pointer-events: none;
 }
-.annotationLayer section { position: absolute; transform-origin: 0 0; }
+.annotationLayer section { position: absolute; transform-origin: 0 0; pointer-events: auto; }
 .annotationLayer a { display: block; width: 100%; height: 100%; }
 .annotationLayer .linkAnnotation > a:hover { background: rgba(37, 99, 235, 0.12); }
 .annotationLayer .highlightAnnotation { opacity: 0.45; mix-blend-mode: multiply; border-radius: 2px; }

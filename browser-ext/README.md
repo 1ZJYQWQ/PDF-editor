@@ -95,6 +95,11 @@
    只剩兜底的"只画链接"。`annot.js` 的 `createLinkService` 实现注释层会用的 6 个方法，
    URI 只放行 http(s)/mailto/tel（防 `javascript:`），链接一律新标签打开。
 
+8. **`.annotationLayer` 容器要 `pointer-events:none`**：它和页面一样大，又盖在
+   文本层（`z-index:2`）上面；不设穿透的话，点在文字上的事件全被这个空 div 吃掉，
+   **选不了字、拖动不跟手**（用户报"鼠标无法滑动"就是它）。只有真正的注释元素
+   （`section` / `a` / 弹窗）恢复 `pointer-events:auto`。
+
 ## 自测
 
 ```bash

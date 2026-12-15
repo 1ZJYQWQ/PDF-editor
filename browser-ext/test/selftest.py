@@ -210,6 +210,35 @@ EXPR_HANDOFF = r"""
 })()
 """
 
+EXPR_RACE = r"""
+(async () => {
+  const R = document.documentElement;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (R.dataset.ready !== '1') return 'PENDING';
+  if (R.dataset.race) return R.dataset.race;
+
+  // 连续快速缩放 6 次（等价于 Ctrl+滚轮连滚 6 格）
+  const warns = [];
+  const ow = console.warn;
+  console.warn = (...a) => {
+    warns.push(a.map((x) => x?.message || String(x)).join(' '));
+    ow(...a);
+  };
+  const st = __pdfviewer.state;
+  const base = st.scale;
+  for (let i = 0; i < 6; i++) __pdfviewer.setScale(base * (1 + 0.08 * (i + 1)));
+  await sleep(1500);
+  console.warn = ow;
+
+  R.dataset.race = JSON.stringify({
+    warns,
+    rendered: __pdfviewer.state.pages[0].rendered === true,
+    scale: +__pdfviewer.state.scale.toFixed(3),
+  });
+  return R.dataset.race;
+})()
+"""
+
 def main():
     if not os.path.exists(SAMPLE):
         print("缺少样本：", SAMPLE)
@@ -262,6 +291,15 @@ def main():
                   and st.get("name") == "sample.pdf" and st.get("once")
                   and st.get("pages", 0) >= 1)
         results["C 浮窗→标签页交接"] = (ok, st or j)
+        ok_all &= ok
+
+        j = run_cdp(base + "/viewer.html?file=/test/sample.pdf",
+                    EXPR_RACE, "", "25000")
+        st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
+        bad = [w for w in (st or {}).get("warns", [])
+               if "渲染失败" in w or "same canvas" in w]
+        ok = bool(st and st.get("rendered") and not bad)
+        results["D 连续缩放不冲突"] = (ok, dict(st or j, badWarns=bad))
         ok_all &= ok
 
         for name, (ok, data) in results.items():

@@ -103,6 +103,7 @@ function sizeText(bytes) {
 }
 
 function closeDoc() {
+  for (const rec of state.pages) invalidateRender(rec);
   state.pdf?.destroy?.();
   state.pdf = null;
   state.pages = [];
@@ -131,6 +132,7 @@ function fitWidth(natural) {
 }
 
 async function buildPages() {
+  for (const rec of state.pages) invalidateRender(rec);
   const first = await state.pdf.getPage(1);
   const base = first.getViewport({ scale: 1 });
   const scale = fitWidth(base.width);
@@ -170,14 +172,23 @@ async function buildPages() {
 function applyScale(next) {
   state.scale = Math.min(5, Math.max(0.15, next));
   for (const rec of state.pages) {
+
+    invalidateRender(rec);
     rec.el.style.width = Math.round(rec.w * state.scale) + "px";
     rec.el.style.height = Math.round(rec.h * state.scale) + "px";
     rec.rendered = false;
-    rec.rendering = false;
-
   }
   updateZoom();
   renderVisible();
+}
+
+function invalidateRender(rec) {
+  rec.gen = (rec.gen || 0) + 1;
+  if (rec.task) {
+    try { rec.task.cancel(); } catch (e) {  }
+    rec.task = null;
+  }
+  rec.rendering = false;
 }
 
 function updateZoom() {
@@ -189,8 +200,11 @@ async function renderPage(n) {
   const rec = state.pages[n - 1];
   if (!rec || rec.rendered || rec.rendering) return;
   rec.rendering = true;
+  const gen = rec.gen = (rec.gen || 0) + 1;
   try {
     const page = await state.pdf.getPage(n);
+    if (rec.gen !== gen) return;
+
     const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
     const vp = page.getViewport({ scale: state.scale });
     const vpDev = page.getViewport({ scale: state.scale * dpr });
@@ -208,10 +222,15 @@ async function renderPage(n) {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.restore();
-    await page.render({ canvasContext: ctx, viewport: vpDev }).promise;
+
+    const task = page.render({ canvasContext: ctx, viewport: vpDev });
+    rec.task = task;
+    await task.promise;
+    if (rec.gen !== gen) return;
 
     try {
       const text = await page.getTextContent();
+      if (rec.gen !== gen) return;
       rec.textLayer.textContent = "";
       rec.textLayer.style.width = Math.round(vp.width) + "px";
       rec.textLayer.style.height = Math.round(vp.height) + "px";
@@ -222,12 +241,14 @@ async function renderPage(n) {
         viewport: vp,
       });
       await tl.render();
+      if (rec.gen !== gen) return;
     } catch (e) {
       console.warn("文本层渲染失败", e);
     }
 
     try {
       const anns = await page.getAnnotations({ intent: "display" });
+      if (rec.gen !== gen) return;
       rec.annLayer.textContent = "";
       rec.annLayer.style.width = Math.round(vp.width) + "px";
       rec.annLayer.style.height = Math.round(vp.height) + "px";
@@ -241,13 +262,19 @@ async function renderPage(n) {
       console.warn("注释层渲染失败", e);
     }
 
+    if (rec.gen !== gen) return;
     rec.el.querySelector(".skeleton")?.remove();
     rec.rendered = true;
     if (n === 1) document.documentElement.dataset.ready = "1";
   } catch (e) {
-    console.warn("第 " + n + " 页渲染失败", e);
+    if (e?.name !== "RenderingCancelledException") {
+      console.warn("第 " + n + " 页渲染失败", e);
+    }
   } finally {
-    rec.rendering = false;
+    if (rec.gen === gen) {
+      rec.rendering = false;
+      rec.task = null;
+    }
   }
 }
 

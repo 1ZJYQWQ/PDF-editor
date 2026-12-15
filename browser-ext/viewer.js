@@ -94,6 +94,7 @@ async function openBytes(bytes, name, key) {
 }
 
 function closeDoc() {
+  for (const rec of state.pages) invalidateRender(rec);
   state.pdf?.destroy?.();
   state.pdf = null;
   state.pages = [];
@@ -106,6 +107,8 @@ function closeDoc() {
 }
 
 async function buildPages() {
+
+  for (const rec of state.pages) invalidateRender(rec);
   const first = await state.pdf.getPage(1);
   const base = first.getViewport({ scale: 1, rotation: state.rotation });
   const size = fitScale(base);
@@ -150,12 +153,24 @@ function fitScale(baseViewport) {
   return state.scale || 1;
 }
 
+function invalidateRender(rec) {
+  rec.gen = (rec.gen || 0) + 1;
+  if (rec.task) {
+    try { rec.task.cancel(); } catch (e) {  }
+    rec.task = null;
+  }
+  rec.rendering = false;
+}
+
 async function renderPage(n) {
   const rec = state.pages[n - 1];
   if (!rec || rec.rendered || rec.rendering) return;
   rec.rendering = true;
+  const gen = rec.gen = (rec.gen || 0) + 1;
   try {
     const page = await state.pdf.getPage(n);
+    if (rec.gen !== gen) return;
+
     const dpr = Math.min(globalThis.devicePixelRatio || 1, 3);
     const vpCss = page.getViewport({ scale: state.scale, rotation: state.rotation });
     const vpDev = page.getViewport({ scale: state.scale * dpr, rotation: state.rotation });
@@ -173,11 +188,16 @@ async function renderPage(n) {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.restore();
-    await page.render({ canvasContext: ctx, viewport: vpDev }).promise;
+
+    const task = page.render({ canvasContext: ctx, viewport: vpDev });
+    rec.task = task;
+    await task.promise;
+    if (rec.gen !== gen) return;
 
     try {
       const text = await page.getTextContent();
       rec.textCache = text;
+      if (rec.gen !== gen) return;
       rec.textLayer.textContent = "";
       rec.textLayer.style.width = Math.round(vpCss.width) + "px";
       rec.textLayer.style.height = Math.round(vpCss.height) + "px";
@@ -189,6 +209,7 @@ async function renderPage(n) {
         viewport: vpCss,
       });
       await tl.render();
+      if (rec.gen !== gen) return;
       if (state.term) highlightText(rec.textLayer, state.term);
     } catch (e) {
 
@@ -197,6 +218,7 @@ async function renderPage(n) {
 
     try {
       const anns = await page.getAnnotations({ intent: "display" });
+      if (rec.gen !== gen) return;
       rec.annLayer.textContent = "";
       rec.annLayer.style.width = Math.round(vpCss.width) + "px";
       rec.annLayer.style.height = Math.round(vpCss.height) + "px";
@@ -211,13 +233,20 @@ async function renderPage(n) {
       drawLinksFallback(rec, page, vpCss);
     }
 
+    if (rec.gen !== gen) return;
     rec.rendered = true;
     rec.el.querySelector(".busy")?.remove();
     if (n === 1) document.documentElement.dataset.ready = "1";
   } catch (e) {
-    console.warn("第 " + n + " 页渲染失败", e);
+    if (e?.name !== "RenderingCancelledException") {
+      console.warn("第 " + n + " 页渲染失败", e);
+    }
   } finally {
-    rec.rendering = false;
+
+    if (rec.gen === gen) {
+      rec.rendering = false;
+      rec.task = null;
+    }
   }
 }
 
@@ -280,11 +309,12 @@ async function setScale(next, { keepFit = false } = {}) {
   state.scale = Math.min(8, Math.max(0.1, next));
   if (!keepFit) state.fit = "";
   for (const rec of state.pages) {
+
+    invalidateRender(rec);
     rec.el.style.width = Math.round(rec.w * state.scale) + "px";
     rec.el.style.height = Math.round(rec.h * state.scale) + "px";
     rec.el.style.setProperty("--scale-factor", String(state.scale));
     rec.rendered = false;
-    rec.rendering = false;
   }
   updateZoomLabel();
   renderVisible();

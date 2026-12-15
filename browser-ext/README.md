@@ -81,13 +81,19 @@
 4. **pdf.js 会 detach 传进去的 ArrayBuffer**：它把缓冲区 transfer 给 worker，
    之后 `byteLength` 是 0 —— 拿去 `new Blob()` 就是"下载一个 0 字节 PDF"。
    给 pdf.js 的必须是副本。
+5. **`Ctrl+wheel` 必须 `passive:false`**：浏览器默认拿它缩放整页，CSS 拦不住，
+   只有 `preventDefault()` 有效；监听写成 passive 的话浏览器会忽略它。
 6. **缩放要先取消在途渲染（`invalidateRender`）**：`setScale` 把 `rendering` 清零后
    立刻启动新一轮 `render()`，而上一轮的 `page.render()` 还没结束 → pdf.js 抛
    `Cannot use the same canvas during multiple render() operations.`
    （Ctrl+滚轮连滚几格必现）。现在每页有 `gen` 代次 + `rec.task`（RenderTask），
    作废时先 `task.cancel()`（它同步释放 canvas）再重画；代次不匹配的旧轮次自己退出。
-5. **`Ctrl+wheel` 必须 `passive:false`**：浏览器默认拿它缩放整页，CSS 拦不住，
-   只有 `preventDefault()` 有效；监听写成 passive 的话浏览器会忽略它。
+7. **Link 注释要 `linkService`，而且得给 `render()` 而不是构造函数**：pdf.js 4.x 的
+   `AnnotationLayer` 构造函数压根不收 `linkService`，`render({ annotations, linkService })`
+   才会把它分发给每个元素。不给就 `TypeError: Cannot read properties of undefined
+   (reading 'addLinkAttributes')` —— 整页注释（连高亮/批注一起）都被 catch 成"渲染失败"，
+   只剩兜底的"只画链接"。`annot.js` 的 `createLinkService` 实现注释层会用的 6 个方法，
+   URI 只放行 http(s)/mailto/tel（防 `javascript:`），链接一律新标签打开。
 
 ## 自测
 

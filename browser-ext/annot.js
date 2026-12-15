@@ -106,3 +106,39 @@ export function installAnnotationUX(root) {
 
   return { closeAll, closeSection };
 }
+
+const SAFE_PROTO = new Set(["http:", "https:", "mailto:", "tel:"]);
+
+function safeUrl(url) {
+
+  try {
+    const u = new URL(String(url));
+    if (SAFE_PROTO.has(u.protocol)) return u.href;
+  } catch (e) {  }
+  return null;
+}
+
+export function createLinkService({ goDest, namedAction } = {}) {
+  return {
+    eventBus: null,
+    addLinkAttributes(link, url, newWindow) {
+      const href = safeUrl(url);
+      if (!href) return;
+      link.href = href;
+
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    },
+
+    getDestinationHash() { return "#"; },
+    getAnchorUrl(hash) { return "#" + (hash || ""); },
+    goToDestination(dest) {
+      try { goDest?.(dest); } catch (e) {  }
+    },
+    executeNamedAction(name) {
+      try { namedAction?.(name); } catch (e) {  }
+    },
+
+    executeSetOCGState() {},
+  };
+}

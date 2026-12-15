@@ -35,12 +35,14 @@ def make_annot_pdf(path):
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] "
          b"/Resources << /Font << /F1 5 0 R >> >> "
-         b"/Contents 4 0 R /Annots [6 0 R] >>"),
+         b"/Contents 4 0 R /Annots [6 0 R 7 0 R] >>"),
         b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         (b"<< /Type /Annot /Subtype /Square /Rect [60 170 240 220] "
          b"/C [1 0.82 0.2] /Border [0 0 2] "
          b"/Contents (This is the annotation popup content.) /T (Reviewer) /F 4 >>"),
+        (b"<< /Type /Annot /Subtype /Link /Rect [60 100 220 122] /Border [0 0 0] "
+         b"/A << /S /URI /URI (https://example.com/pdf-link) >> >>"),
     ]
     out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
     offsets = []
@@ -127,6 +129,11 @@ EXPR_ANNOT = r"""
   const sec = document.querySelector('.popupAnnotation');
   out.section = !!sec;
   out.bytes = __pdfpopup.state.bytes?.byteLength || 0;
+  // ★ 必须是 section.linkAnnotation 里的 a（AnnotationLayer 正常渲染的产物）；
+  //   兜底 drawLinksFallback 直接往层里塞 <a>，没有 section —— 用它分辨真假
+  const linkA = document.querySelector('.annotationLayer section.linkAnnotation a[href*="example.com"]');
+  out.link = !!linkA;
+  out.linkTarget = linkA ? linkA.target : null;
   const trigger = document.querySelector('.annotationLayer .popupTriggerArea')
     || document.querySelector('.annotationLayer section[data-annotation-id]');
   out.trigger = !!trigger;
@@ -210,6 +217,35 @@ EXPR_HANDOFF = r"""
 })()
 """
 
+EXPR_VIEWER_ANNOT = r"""
+(async () => {
+  const R = document.documentElement;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (R.dataset.ready !== '1') return 'PENDING';
+  if (R.dataset.va) return R.dataset.va;
+  await sleep(400);
+
+  const link = document.querySelector('.annotationLayer section.linkAnnotation a[href*="example.com"]');
+  const sq = document.querySelector('.annotationLayer .squareAnnotation');
+  const trig = document.querySelector('.annotationLayer .popupTriggerArea');
+  const out = {
+    link: !!link,
+    href: link ? link.getAttribute('href') : null,
+    target: link ? link.target : null,
+    square: !!sq,
+    trigger: !!trig,
+  };
+  if (trig) {
+    trig.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await sleep(150);
+    const sec = document.querySelector('.popupAnnotation');
+    out.popup = !!(sec && !sec.hidden);
+  }
+  R.dataset.va = JSON.stringify(out);
+  return R.dataset.va;
+})()
+"""
+
 EXPR_RACE = r"""
 (async () => {
   const R = document.documentElement;
@@ -277,6 +313,7 @@ def main():
                     os.path.join(HERE, "selftest-popup.png"))
         st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
         ok = bool(st and st.get("section") and st.get("trigger")
+                  and st.get("link") and st.get("linkTarget") == "_blank"
                   and st.get("bytes", 0) > 500
                   and st.get("openByClick") and st.get("sized")
                   and st.get("insidePage") and st.get("hasClose")
@@ -291,6 +328,15 @@ def main():
                   and st.get("name") == "sample.pdf" and st.get("once")
                   and st.get("pages", 0) >= 1)
         results["C 浮窗→标签页交接"] = (ok, st or j)
+        ok_all &= ok
+
+        j = run_cdp(base + "/viewer.html?file=/test/annot.pdf",
+                    EXPR_VIEWER_ANNOT, "", "25000")
+        st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
+        ok = bool(st and st.get("link") and "example.com" in (st.get("href") or "")
+                  and st.get("target") == "_blank" and st.get("square")
+                  and st.get("popup"))
+        results["E 标签页注释层"] = (ok, st or j)
         ok_all &= ok
 
         j = run_cdp(base + "/viewer.html?file=/test/sample.pdf",

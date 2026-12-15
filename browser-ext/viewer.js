@@ -1,6 +1,6 @@
 import * as pdfjs from "./lib/pdf.min.mjs";
 import { takeHandoff } from "./store.js";
-import { installAnnotationUX } from "./annot.js";
+import { installAnnotationUX, createLinkService } from "./annot.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   "./lib/pdf.worker.min.mjs", import.meta.url).href;
@@ -22,6 +22,19 @@ const state = {
   term: "",
   fit: "",
 };
+
+const linkService = createLinkService({
+  goDest: (dest) => gotoDest(dest),
+  namedAction: (name) => {
+    switch (String(name || "").toLowerCase()) {
+      case "nextpage": goToPage(state.current + 1); break;
+      case "prevpage": goToPage(state.current - 1); break;
+      case "firstpage": goToPage(1); break;
+      case "lastpage": goToPage(state.numPages); break;
+      case "print": $("print").click(); break;
+    }
+  },
+});
 
 function toast(msg, ms = 2600) {
   const t = $("toast");
@@ -226,7 +239,8 @@ async function renderPage(n) {
         const layer = new pdfjs.AnnotationLayer({
           div: rec.annLayer, page, viewport: vpCss,
         });
-        await layer.render({ annotations: anns, renderForms: false });
+
+        await layer.render({ annotations: anns, renderForms: false, linkService });
       }
     } catch (e) {
       console.warn("注释层渲染失败，退回只画链接", e);
@@ -516,7 +530,7 @@ async function gotoDest(dest) {
     let d = dest;
     if (typeof d === "string") d = await state.pdf.getDestination(d);
     if (!Array.isArray(d) || !d.length) return;
-    const idx = await state.pdf.getPageIndex(d[0]);
+    const idx = typeof d[0] === "number" ? d[0] : await state.pdf.getPageIndex(d[0]);
     goToPage(idx + 1);
   } catch (e) {  }
 }

@@ -1,6 +1,6 @@
 import re
 
-VERSION = "1.2.4-pre"
+VERSION = "1.2.4"
 
 _NUM = re.compile(r"^\d+")
 

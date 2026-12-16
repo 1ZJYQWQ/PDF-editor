@@ -355,6 +355,75 @@ EXPR_RACE = r"""
 })()
 """
 
+EXPR_MARKUP = r"""
+(async () => {
+  const R = document.documentElement;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (R.dataset.ready !== '1') return 'PENDING';
+  if (R.dataset.mk) return R.dataset.mk;
+  await sleep(350);
+
+  const span = document.querySelector('.textLayer span');
+  const tn = span && span.firstChild;
+  if (!tn) return JSON.stringify({ err: 'no span' });
+  const range = document.createRange();
+  range.setStart(tn, 0);
+  range.setEnd(tn, Math.min(8, tn.textContent.length));
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.dispatchEvent(new Event('selectionchange'));
+  await sleep(320);
+
+  const menu = document.getElementById('selMenu');
+  const out = {
+    menu: !!menu && !menu.hidden,
+    acts: menu ? [...menu.querySelectorAll('.sm-btn')].map((b) => b.dataset.act) : [],
+  };
+  const click = (el) => {
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  };
+  const btn = menu && menu.querySelector('.sm-btn[data-act="highlight"]');
+  if (!btn) { R.dataset.mk = JSON.stringify(out); return R.dataset.mk; }
+  click(btn);
+  await sleep(420);
+
+  const marks = [...document.querySelectorAll('.markupLayer .mk')];
+  out.marks = marks.length;
+  out.markClass = marks[0] ? marks[0].className : '';
+  const key = Object.keys(localStorage).find((k) => k.startsWith('annot:'));
+  out.key = key || null;
+  out.stored1 = key ? localStorage.getItem(key) : null;
+
+  if (marks[0]) {
+    click(marks[0]);
+    await sleep(180);
+    const pop = document.getElementById('mkPop');
+    out.pop = !!pop && !pop.hidden;
+    out.tag = document.getElementById('mkTag').textContent;
+    out.text = document.getElementById('mkText').textContent;
+    document.getElementById('mkNote').value = '笔记内容测试';
+    click(document.getElementById('mkSave'));
+    await sleep(320);
+    out.hasNote = document.querySelectorAll('.markupLayer .mk.has-note').length;
+    out.popClosed = !!pop && pop.hidden;
+    out.stored2 = key ? localStorage.getItem(key) : null;
+
+    // 删除
+    click(document.querySelector('.markupLayer .mk'));
+    await sleep(150);
+    click(document.getElementById('mkDel'));
+    await sleep(280);
+    out.marksAfterDel = document.querySelectorAll('.markupLayer .mk').length;
+    out.stored3 = key ? localStorage.getItem(key) : null;
+  }
+  R.dataset.mk = JSON.stringify(out);
+  return R.dataset.mk;
+})()
+"""
+
 def main():
     if not os.path.exists(SAMPLE):
         print("缺少样本：", SAMPLE)
@@ -440,6 +509,24 @@ def main():
                   and all(1.02 <= r.get("ratio", 0) <= 1.08 for r in rows)
                   and st.get("overlap", 99) <= 0)
         results["F 选区蓝底贴字"] = (ok, st or j)
+        ok_all &= ok
+
+        j = run_cdp(base + "/viewer.html?file=/test/sample.pdf",
+                    EXPR_MARKUP, os.path.join(HERE, "selftest-markup.png"), "30000")
+        st = json.loads(j["value"]) if j.get("value") not in (None, "PENDING") else None
+        s1 = (st or {}).get("stored1") or ""
+        s2 = (st or {}).get("stored2") or ""
+        ok = bool(st and st.get("menu") and "highlight" in st.get("acts", [])
+                  and "copy" in st.get("acts", [])
+                  and st.get("marks", 0) >= 1
+                  and "mk-highlight" in (st.get("markClass") or "")
+                  and st.get("key") and '"type":"highlight"' in s1
+                  and st.get("pop") and st.get("tag") == "高亮"
+                  and st.get("hasNote") == 1 and st.get("popClosed")
+                  and "笔记内容测试" in s2
+                  and st.get("marksAfterDel") == 0
+                  and st.get("stored3") == "[]")
+        results["G 划词注释"] = (ok, st or j)
         ok_all &= ok
 
         for name, (ok, data) in results.items():

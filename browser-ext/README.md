@@ -36,6 +36,7 @@
 | 书签目录（点标题跳页） | ✅ 标签页 |
 | PDF 自带的注释显示（高亮/下划线/链接/表单框） | ✅ 只读 |
 | 注释便签的弹窗：点开看内容，点空白/`Esc`/× 关闭 | ✅ 两边都有 |
+| **划词标注**：选中文字弹菜单（高亮 / 下划线 / 波浪线 / 删除线 / 笔记 / 复制 + 常用色），点标注可写笔记 / 换色 / 删除 | ✅ 标签页，按文档存 `chrome.storage.local` |
 | 反色、打印、下载 | ✅ 标签页 |
 | 阅读位置 / 缩放 / 反色记忆 | ✅ 存 `chrome.storage.local` |
 
@@ -47,8 +48,8 @@
 | 涂黑、表单新建、加密解密、数字签名 | 同上：需要真正的 PDF 写入与密码学栈 |
 | Word ⇄ PDF | `docxpdf` / `pdfdocx` 是 Python |
 | 扫描目录 / 文件列表 | 扩展没有"本地目录"这个概念；改成拖放 + 文件选择 |
-| 自绘注释层 | 与 pdf.js 的注释层**重复渲染**，只留后者 |
-| 自绘编辑框 / 高亮预览 | 编辑功能没了，这一层自然也没有 |
+| 自绘注释层 | 与 pdf.js 的注释层**重复渲染**，只留后者（划词标注是新的应用层，不重复） |
+| 自绘编辑框 | 编辑功能没了，这一层自然也没有 |
 
 ## 这里刻意做的减法（"冗余渲染"清掉了什么）
 
@@ -66,6 +67,9 @@
 - `?file=` 取字节走 `fetch(credentials: include)`，目标站点需要允许跨域/带登录态；
   取不到时会提示改用「打开文件」。
 - 文档很大（>200MB）时 `getDocument({data})` 会把整份读进内存。
+- **划词标注只存在扩展里**（`chrome.storage.local`，键 `annot:<docKey>`）：
+  不写进 PDF 字节，点「下载」拿到的仍是原文件；换浏览器/清扩展数据会丢。
+  浮窗目前只读预览，划词标注在标签页里做和显示。
 
 ## 外观与交互上踩过的坑（改之前先读）
 
@@ -100,7 +104,13 @@
    **选不了字、拖动不跟手**（用户报"鼠标无法滑动"就是它）。只有真正的注释元素
    （`section` / `a` / 弹窗）恢复 `pointer-events:auto`。
 
-9. **选区蓝底高度 = 字体字面框（ascent+descent），不是 `line-height`**：pdf.js
+9. **划词标注的页号要读 `rec.el.dataset.page`，扩展的 rec 没有 `num` 字段**
+    （本地版有）：一开始照搬 `items.filter(a => a.page === rec.num)`，`rec.num` 是
+    `undefined`，标注全被过滤掉 —— 数据存进去了、菜单也弹了，页面上却一个矩形没有，
+    还不报错。另：选区锚点用 `Range.getClientRects()` 按字符区间取矩形，再按行合并；
+    `annotationLayer` 之上另起 `.markupLayer`（`z-index:4`），只有 `.mk` 接收点击。
+
+10. **选区蓝底高度 = 字体字面框（ascent+descent），不是 `line-height`**：pdf.js
    文本层的 span 用通用名 `serif` / `sans-serif`，中文 Windows 的 Chrome 把它解析到
    系统默认字体，字面框高达 **1.445em** → 选区蓝底比字高一截、压到上下行（参考文献
    几行叠成一片）。改成 CSS `@font-face` + `src:local(...)` 钉到具体字体，并用
@@ -125,6 +135,7 @@ python test/selftest.py
 | D 连续缩放不冲突 | 同步连调 6 次 `setScale` 不撞 canvas（无 `same canvas` 告警、最终页画完） |
 | E 标签页注释层 | 链接注释（`section.linkAnnotation a`）href/target 正确、方形批注在、弹窗能开；空白处点击穿透、注释处仍命中 |
 | F 选区蓝底贴字 | 紧行距三行 Times：span 用 `PDFText*`、选区框 ≈1.05em、相邻两行蓝底不重叠 |
+| G 划词注释 | 选中→菜单出现（高亮…复制）→点高亮点出 `.mk-highlight` 并写进存储→点标注弹气泡写笔记保存（`has-note`）→再点删除（存储变 `[]`） |
 
 `test/annot.pdf`、`test/dense.pdf` 由脚本现场生成，不依赖主程序的 Python 引擎。
 `test/cdp.mjs` 是最小 CDP 客户端（不依赖 puppeteer），以后验界面也能用。
@@ -137,6 +148,7 @@ background.js      装动态 DNR 规则：把 .pdf 主导航重定向到 viewer.
 popup.html/css/js  浮窗（点图标弹出，400×580）
 viewer.html/css/js 标签页里的完整查看器
 annot.js/css       注释弹窗：外部点击关闭 / Esc / 位置夹进页面 / 卡片样式
+markup.js/css      划词标注：菜单 / 页面覆盖层 / 笔记气泡 / chrome.storage.local 按文档保存
 textfont.js        文本层字体族映射（配合 CSS 的度量覆盖，压紧选区蓝底）
 store.js           浮窗 → 标签页的字节交接（IndexedDB，一次性）
 lib/               pdf.min.mjs + pdf.worker.min.mjs（与主程序同一份）

@@ -2,6 +2,7 @@ import * as pdfjs from "./lib/pdf.min.mjs";
 import { takeHandoff } from "./store.js";
 import { installAnnotationUX, createLinkService } from "./annot.js";
 import { patchTextStyles } from "./textfont.js";
+import { createMarkup, docKeyOf } from "./markup.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   "./lib/pdf.worker.min.mjs", import.meta.url).href;
@@ -70,12 +71,16 @@ async function storeSet(key, val) {
   try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {  }
 }
 
+const markup = createMarkup({ stage, state, storeGet, storeSet, toast });
+
 async function openBytes(bytes, name, key) {
   closeDoc();
 
   state.bytes = bytes;
   state.name = name || "文档.pdf";
   state.key = key || ("local:" + state.name);
+
+  state.annotKey = "annot:" + docKeyOf(bytes, key);
   document.title = state.name + " — PDF 查看器";
 
   try {
@@ -98,6 +103,7 @@ async function openBytes(bytes, name, key) {
 
   await buildPages();
   await applySaved();
+  await markup.load(state.annotKey);
 
   const saved = await storeGet("view:" + state.key);
   if (saved?.page > 1) goToPage(saved.page, false);
@@ -108,6 +114,7 @@ async function openBytes(bytes, name, key) {
 }
 
 function closeDoc() {
+  markup.reset();
   for (const rec of state.pages) invalidateRender(rec);
   state.pdf?.destroy?.();
   state.pdf = null;
@@ -121,6 +128,7 @@ function closeDoc() {
 }
 
 async function buildPages() {
+  markup.invalidate();
 
   for (const rec of state.pages) invalidateRender(rec);
   const first = await state.pdf.getPage(1);
@@ -212,6 +220,7 @@ async function renderPage(n) {
 
       const text = patchTextStyles(await page.getTextContent());
       rec.textCache = text;
+      rec.textContent = text;
       if (rec.gen !== gen) return;
       rec.textLayer.textContent = "";
       rec.textLayer.style.width = Math.round(vpCss.width) + "px";
@@ -229,6 +238,10 @@ async function renderPage(n) {
     } catch (e) {
 
       console.warn("文本层渲染失败", e);
+    }
+
+    if (rec.gen === gen) {
+      try { markup.paintPage(rec); } catch (e) { console.warn("标注层渲染失败", e); }
     }
 
     try {
@@ -322,6 +335,7 @@ const scheduleSave = debounce(() => {
 
 async function setScale(next, { keepFit = false } = {}) {
   if (!state.pdf) return;
+  markup.invalidate();
   state.scale = Math.min(8, Math.max(0.1, next));
   if (!keepFit) state.fit = "";
   for (const rec of state.pages) {
@@ -673,6 +687,7 @@ async function applySaved() {
 async function main() {
   bind();
   installAnnotationUX(pagesEl);
+  markup.install();
   applyFit("width");
 
   const q = new URLSearchParams(location.search);
@@ -732,4 +747,5 @@ globalThis.__pdfviewer = {
   goToPage,
   search,
   renderPage,
+  markup,
 };

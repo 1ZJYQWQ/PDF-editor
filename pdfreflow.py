@@ -5,7 +5,7 @@ import struct
 from pdfedit import (NeedPassword, build_cjk_font,
                      _attach_font_resource, Ref)
 from pdfredact import (PDFDocument, ContentStreamInterpreter,
-                       read_page_content, _rewrite_text)
+                       read_page_content, _rewrite_text, PARA_MARK_KEY)
 from pdfpara import build_rows, build_page_model, table_cells
 
 FALLBACK_ALIAS = "CJKfloor"
@@ -13,6 +13,21 @@ FALLBACK_ALIAS = "CJKfloor"
 _TEXT_TOKEN = re.compile(rb"\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]*>")
 _GRAPHIC_OP = re.compile(rb"\b(?:Do|re|sh|BI)\b|(?<![A-Za-z])[mlc](?![A-Za-z])")
 _BT_BLOCK = re.compile(rb"\bBT\b(.*?)\bET\b", re.S)
+
+_PARA_BDC = b"/Span <</" + PARA_MARK_KEY.encode("ascii") + b" %d>> BDC"
+_PARA_MARK_BLOCK = re.compile(
+    rb"/Span\s*<<\s*/" + PARA_MARK_KEY.encode("ascii") +
+    rb"\s+(\d+)\s*>>\s*BDC\b.*?\bEMC\b", re.S)
+
+def strip_para_marks(data, only=None):
+    if b"/" + PARA_MARK_KEY.encode("ascii") not in data:
+        return data
+    if only is None:
+        return _PARA_MARK_BLOCK.sub(b"", data)
+
+    def _repl(m):
+        return b"" if int(m.group(1)) == int(only) else m.group(0)
+    return _PARA_MARK_BLOCK.sub(_repl, data)
 
 def strip_empty_text_blocks(data):
     if b"BT" not in data:
@@ -380,8 +395,7 @@ def justify(line, right):
 def _hex(code, nbytes):
     return "%0*X" % (max(1, nbytes) * 2, int(code) & ((1 << (8 * max(1, nbytes))) - 1))
 
-def runs_to_ops(items):
-    out = [b"q", b"0 0 0 rg", b"BT"]
+def _emit_text_items(out, items):
     for (x, y, alias, size, hx) in items:
         out.append(b"/%s %s Tf" % (alias.encode("latin-1"),
                                    ("%.3f" % size).rstrip("0").rstrip(".").encode()))
@@ -389,9 +403,41 @@ def runs_to_ops(items):
                    % (("%.3f" % x).rstrip("0").rstrip(".").encode(),
                       ("%.3f" % y).rstrip("0").rstrip(".").encode()))
         out.append(b"<" + hx.encode() + b"> Tj")
-    out.append(b"ET")
+
+def grouped_ops(groups):
+    out = [b"q", b"0 0 0 rg"]
+    cur = None
+    opened = False
+    for mark, items in groups:
+        if not items:
+            continue
+        if not opened or mark != cur:
+            if opened:
+                out.append(b"ET")
+                if cur is not None:
+                    out.append(b"EMC")
+            if mark is not None:
+                out.append(_PARA_BDC % int(mark))
+            out.append(b"BT")
+            cur = mark
+            opened = True
+        _emit_text_items(out, items)
+    if opened:
+        out.append(b"ET")
+        if cur is not None:
+            out.append(b"EMC")
     out.append(b"Q")
     return b"\n".join(out) + b"\n"
+
+def runs_to_ops(items):
+    return grouped_ops([(None, items)])
+
+def _row_para_map(paras):
+    m = {}
+    for pi, q in enumerate(paras or ()):
+        for r in q.get("rows") or ():
+            m[id(r)] = pi
+    return m
 
 def _row_items(rows, code_bytes, dy=0.0, alias_map=None):
     items = []
@@ -987,6 +1033,7 @@ def insert_table_row(src_path, out_path, page_no, para_index, gid,
     killed = {(g.op_index, g.char_index) for g in ip.glyphs}
 
     out_content = _rewrite_text(content, killed, code_bytes)
+    out_content = strip_para_marks(out_content)
 
     cut_y = (upper["y"] + 2.0) if above else (lower["y"] - 4.0)
     out_content, stat = shift_vectors(out_content, cut_y, height,
@@ -1000,7 +1047,8 @@ def insert_table_row(src_path, out_path, page_no, para_index, gid,
     hit_ids = {id(r) for r in rows
                if any(id(g) in {id(x) for cl in tgt for x in cl["glyphs"]}
                       for g in r["g"])}
-    items = []
+    row_para = _row_para_map(paras)
+    groups = []
     moved_rows = 0
     for r in rows:
         dy = 0.0
@@ -1008,10 +1056,11 @@ def insert_table_row(src_path, out_path, page_no, para_index, gid,
                 and r["y"] > y_min):
             dy = -height
             moved_rows += 1
-        items += _row_items([r], code_bytes, dy=dy)
+        pi = row_para.get(id(r), para_index)
+        groups.append((pi + 1, _row_items([r], code_bytes, dy=dy)))
         if id(r) in hit_ids:
-            items += _row_items([r], code_bytes, dy=copy_dy)
-    ops = runs_to_ops(items)
+            groups.append((pi + 1, _row_items([r], code_bytes, dy=copy_dy)))
+    ops = grouped_ops(groups)
 
     page = doc.resolve(pref)
     page["Contents"] = [
@@ -1083,6 +1132,7 @@ def delete_table_row(src_path, out_path, page_no, para_index, gid,
     killed = {(g.op_index, g.char_index) for g in ip.glyphs}
 
     out_content = _rewrite_text(content, killed, code_bytes)
+    out_content = strip_para_marks(out_content)
 
     out_content = drop_rules(out_content, [lower["y"]], tol=1.5)
 
@@ -1090,7 +1140,8 @@ def delete_table_row(src_path, out_path, page_no, para_index, gid,
                                       x0, x1, y_min=y_min, stretch=False)
 
     hit_ids = {id(r) for r in hit}
-    items = []
+    row_para = _row_para_map(paras)
+    groups = []
     moved_rows = 0
     for r in rows:
         if id(r) in hit_ids:
@@ -1100,8 +1151,9 @@ def delete_table_row(src_path, out_path, page_no, para_index, gid,
                 and r["y"] > y_min):
             dy = height
             moved_rows += 1
-        items += _row_items([r], code_bytes, dy=dy)
-    ops = runs_to_ops(items)
+        pi = row_para.get(id(r), para_index)
+        groups.append((pi + 1, _row_items([r], code_bytes, dy=dy)))
+    ops = grouped_ops(groups)
 
     page = doc.resolve(pref)
     page["Contents"] = [
@@ -1360,10 +1412,16 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
     if p.get("_orig_row") is not None:
         skip.add(id(p["_orig_row"]))
 
-    items = []
+    row_para = _row_para_map(ctx.get("paras"))
+    groups = []
+
+    def _emit(pi, its):
+        if its:
+            groups.append(((pi if pi is not None else para_index) + 1, its))
+
     extra_dy = -delta / 2.0 if p.get("_cell") else 0.0
     for r in (p.get("_extra_rows") or []):
-        items += _row_items([r], code_bytes, dy=extra_dy)
+        _emit(para_index, _row_items([r], code_bytes, dy=extra_dy))
     for r in rows:
         if id(r) in own or id(r) in skip:
             continue
@@ -1376,8 +1434,9 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
             dy = -delta
         else:
             dy = 0.0
-        items += _row_items([r], code_bytes, dy=dy)
+        _emit(row_para.get(id(r)), _row_items([r], code_bytes, dy=dy))
 
+    target_items = []
     y = p["rows"][0]["y"]
     for li, ln in enumerate(lines):
         ln_runs = ln["runs"]
@@ -1389,11 +1448,12 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
             if a is None or code is None:
                 x += w
                 continue
-            items.append((x, y, a, size, _hex(code, nb)))
+            target_items.append((x, y, a, size, _hex(code, nb)))
             x += w
         y -= gap
+    _emit(para_index, target_items)
 
-    ops = runs_to_ops(items)
+    ops = grouped_ops(groups)
 
     border = {"moved": 0, "stretched": 0, "y_bot": None}
     if abs(delta) > 1e-6:
@@ -1409,6 +1469,7 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
     killed = {(g.op_index, g.char_index) for g in ip.glyphs}
     del_content = _rewrite_text(content, killed, code_bytes)
     del_content = strip_empty_text_blocks(del_content)
+    del_content = strip_para_marks(del_content)
     page = doc.resolve(pref)
     old = page.get("Contents")
     for it_ in (old if isinstance(old, list) else
@@ -1490,11 +1551,20 @@ def apply_paragraph_repair(src_path, out_path, page_no, para_index, new_text,
             items.append((x, row["y"], a, size, _hex(code, nb)))
             x += w * scale
 
-    ops = runs_to_ops(items)
+    _marks = {g.para_mark for r in rows for g in r["g"]
+              if getattr(g, "para_mark", None) is not None}
+    old_mark = next(iter(_marks)) if len(_marks) == 1 else None
+    _all_marks = {g.para_mark for g in ip.glyphs
+                  if getattr(g, "para_mark", None) is not None}
+    mark = old_mark if old_mark is not None else (
+        (max(_all_marks) + 1) if _all_marks else 1)
+    ops = grouped_ops([(mark, items)])
 
     killed = {(g.op_index, g.char_index) for r in rows for g in r["g"]}
     del_content = _rewrite_text(content, killed, code_bytes)
     del_content = strip_empty_text_blocks(del_content)
+    if old_mark is not None:
+        del_content = strip_para_marks(del_content, only=old_mark)
 
     page = doc.resolve(pref)
     old = page.get("Contents")
@@ -1623,15 +1693,17 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
             return cache[k]
         if k == page_no:
             m = {"ref": ctx["pref"], "content": ctx["content"],
-                 "ip": ip, "rows": rows}
+                 "ip": ip, "rows": rows, "paras": ctx["paras"]}
         else:
             pref_k = refs[k - 1]
             c = read_page_content(doc, pref_k)
             ipk = ContentStreamInterpreter(
                 doc, doc.resolve(doc.inherited(pref_k, "Resources")))
             ipk.run(c)
+            rows_k, paras_k = build_page_model(ipk.glyphs, rules=page_rules(c))
             m = {"ref": pref_k, "content": c, "ip": ipk,
-                 "rows": build_rows(ipk.glyphs)}
+                 "rows": rows_k, "paras": paras_k}
+        m["row_para"] = _row_para_map(m.get("paras"))
         cache[k] = m
         return m
 
@@ -1654,7 +1726,7 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
             if k == page_no and id(r) in own:
                 if not replaced:
                     for li, ln in enumerate(lines):
-                        out.append({"line": ln,
+                        out.append({"line": ln, "src": k, "pi": para_index,
                                     "gap": (prev_y - para_top_y) if (li == 0 and prev_y is not None)
                                            else gap})
                     replaced = True
@@ -1666,7 +1738,8 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
                 after_y = None
             else:
                 g = (prev_y - r["y"]) if prev_y is not None else default_gap
-            out.append({"row": r, "gap": g, "src": k})
+            out.append({"row": r, "gap": g, "src": k,
+                        "pi": m["row_para"].get(id(r))})
             prev_y = r["y"]
         return out, fixed
 
@@ -1796,17 +1869,36 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
                 y_min=bottom, stretch=False)
         del_content = (raw if pre_cleaned
                        else _rewrite_text(raw, killed, cb)) if raw.strip() else b""
-        if del_content and not pre_cleaned:
+        if del_content:
             del_content = strip_empty_text_blocks(del_content)
+            del_content = strip_para_marks(del_content)
 
-        items = []
+        groups = []
+        _pmarks = {}
+
+        def _add(key, its):
+            if not its:
+                return
+            if key not in _pmarks:
+                _pmarks[key] = len(_pmarks) + 1
+            groups.append((_pmarks[key], its))
+
+        def _row_key(it):
+            src = it.get("src", pg)
+            pi = it.get("pi")
+            if pi is None:
+                return ("row", id(it["row"]))
+            return (src, pi)
+
         for r in fixed:
-            items += _row_items([r], cb, dy=0.0)
+            _add((pg, m["row_para"].get(id(r))),
+                 _row_items([r], cb, dy=0.0))
         for (it, yy) in placed:
             if "row" in it:
                 src = it.get("src", pg)
                 if src == pg:
-                    items += _row_items([it["row"]], cb, dy=(yy - it["row"]["y"]))
+                    _add(_row_key(it),
+                         _row_items([it["row"]], cb, dy=(yy - it["row"]["y"])))
                 else:
                     ms = model_of(src)
                     cbs = {a: fi.code_bytes for a, fi in ms["ip"].fonts.items()}
@@ -1815,18 +1907,22 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
                         if g.font_alias not in amap:
                             amap[g.font_alias] = _carry_font(
                                 doc, ref, pg, src, g.font_alias, model_of, cache_amap)
-                    items += _row_items([it["row"]], cbs,
-                                        dy=(yy - it["row"]["y"]), alias_map=amap)
+                    _add(_row_key(it),
+                         _row_items([it["row"]], cbs,
+                                    dy=(yy - it["row"]["y"]), alias_map=amap))
             else:
                 ln = it["line"]
+                line_items = []
                 x = ln["x"]
                 for (chr_, a, code, w, nb, _fb) in ln["runs"]:
                     if a is None or code is None:
                         x += w
                         continue
-                    items.append((x, yy, a, size, _hex(code, nb)))
+                    line_items.append((x, yy, a, size, _hex(code, nb)))
                     x += w
-        ops = runs_to_ops(items)
+                _add((it.get("src", page_no), it.get("pi", para_index)),
+                     line_items)
+        ops = grouped_ops(groups)
 
         page_dict = doc.resolve(ref)
         if del_content:

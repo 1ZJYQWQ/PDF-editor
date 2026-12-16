@@ -34,6 +34,9 @@ def build_rows(glyphs, tol=2.0):
         r["size"] = statistics.median(eff_size(g) for g in r["g"])
         r["fonts"] = sorted({g.font_alias for g in r["g"]})
         r["cols"], r["maxgap"] = row_columns(r)
+        _marks = {getattr(g, "para_mark", None) for g in r["g"]}
+        _marks.discard(None)
+        r["mark"] = next(iter(_marks)) if len(_marks) == 1 else None
     rows.sort(key=lambda r: -r["y"])
     return rows
 
@@ -257,17 +260,21 @@ def _paragraphs_of_rows(rows, indent_tol=3.0, gap_tol=0.25, rules=None):
         prev = rows[i - 1] if i else None
         new_para = True
         if prev is not None and paras:
-            gap = prev["y"] - r["y"]
-            indented = r["x0"] > left + indent_tol
-            same_gap = body_gap > 0 and abs(gap - body_gap) <= max(1.2, body_gap * gap_tol)
-            same_x = abs(r["x0"] - left) <= indent_tol
-            same_size = abs(r["size"] - prev["size"]) <= 0.6
-            gi, gp = gids[i], gids[i - 1]
-            same_rule = gi is not None and gp is not None and gi == gp
-            if same_rule:
-                new_para = False
-            elif not indented and same_gap and same_x and same_size:
-                new_para = False
+            pm, ppm = r.get("mark"), prev.get("mark")
+            if pm is not None and ppm is not None:
+                new_para = (pm != ppm)
+            else:
+                gap = prev["y"] - r["y"]
+                indented = r["x0"] > left + indent_tol
+                same_gap = body_gap > 0 and abs(gap - body_gap) <= max(1.2, body_gap * gap_tol)
+                same_x = abs(r["x0"] - left) <= indent_tol
+                same_size = abs(r["size"] - prev["size"]) <= 0.6
+                gi, gp = gids[i], gids[i - 1]
+                same_rule = gi is not None and gp is not None and gi == gp
+                if same_rule:
+                    new_para = False
+                elif not indented and same_gap and same_x and same_size:
+                    new_para = False
         if new_para:
             paras.append({"rows": [r], "left": r["x0"], "right": r["x1"],
                           "size": r["size"], "fonts": list(r["fonts"])})

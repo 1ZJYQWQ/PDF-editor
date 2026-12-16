@@ -23,15 +23,18 @@ def mat_apply(m, x, y):
 
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
+PARA_MARK_KEY = "PVPara"
+
 class GlyphBox:
 
     __slots__ = ("x0", "y0", "x1", "y1", "op_index", "char_index", "code",
                  "font_alias", "font_size", "tag", "link", "mc_id", "mc_tag",
-                 "tm", "adv", "base", "em")
+                 "tm", "adv", "base", "em", "para_mark")
 
     def __init__(self, x0, y0, x1, y1, op_index=-1, char_index=0, code=-1,
                  font_alias="", font_size=12.0, tag=None, mc_id=-1,
-                 mc_tag="", tm=None, adv=0.0, base=None, em=0.0):
+                 mc_tag="", tm=None, adv=0.0, base=None, em=0.0,
+                 para_mark=None):
         self.x0 = min(x0, x1)
         self.x1 = max(x0, x1)
         self.y0 = min(y0, y1)
@@ -49,6 +52,7 @@ class GlyphBox:
         self.tag = tag
         self.mc_id = mc_id
         self.mc_tag = mc_tag
+        self.para_mark = para_mark
 
     def intersects(self, rect):
         rx0, ry0, rx1, ry1 = rect
@@ -465,7 +469,7 @@ class ContentStreamInterpreter:
 
     def _exec(self, gs, op, stack, op_index):
         if op in ("BDC", "BMC"):
-            name, mcid = "", -1
+            name, mcid, pmark = "", -1, None
             for v in stack:
                 if isinstance(v, Name):
                     name = str(v)
@@ -473,7 +477,10 @@ class ContentStreamInterpreter:
                     got = v.get("MCID")
                     if isinstance(got, (int, float)):
                         mcid = int(got)
-            self.mcid_stack.append((name, mcid))
+                    pm = v.get(PARA_MARK_KEY)
+                    if isinstance(pm, (int, float)) and not isinstance(pm, bool):
+                        pmark = int(pm)
+            self.mcid_stack.append((name, mcid, pmark))
             return
 
         if op == "EMC":
@@ -789,9 +796,13 @@ class ContentStreamInterpreter:
             xs = [c[0] for c in corners]
             ys = [c[1] for c in corners]
             mc_tag, mc_id = "", -1
-            for _t, _i in reversed(self.mcid_stack):
-                if _i >= 0:
-                    mc_tag, mc_id = _t, _i
+            pmark = None
+            for _ent in reversed(self.mcid_stack):
+                if mc_id < 0 and _ent[1] >= 0:
+                    mc_tag, mc_id = _ent[0], _ent[1]
+                if pmark is None and len(_ent) > 2 and _ent[2] is not None:
+                    pmark = _ent[2]
+                if mc_id >= 0 and pmark is not None:
                     break
             adv = (w1000 / 1000.0 * size) + gs.char_space
             if gs.word_space and code == 32:
@@ -801,7 +812,8 @@ class ContentStreamInterpreter:
                 code, gs.font_alias or "", gs.font_size or 12.0,
                 tag=self.tag, mc_id=mc_id, mc_tag=mc_tag,
                 tm=tuple(gs.tm), adv=adv * hscale,
-                base=mat_apply(full, 0.0, 0.0), em=size * hscale))
+                base=mat_apply(full, 0.0, 0.0), em=size * hscale,
+                para_mark=pmark))
             char_index += 1
 
             gs.tm = mat_mul((1, 0, 0, 1, adv * hscale, 0), gs.tm)

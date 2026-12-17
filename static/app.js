@@ -4411,22 +4411,15 @@ function bindToolbar() {
 
     currentPdfBytes().then(async (d) => {
 
-      if (/Electron/i.test(navigator.userAgent)) {
+      if (window.pdfDesktop && typeof window.pdfDesktop.printPdf === 'function') {
         try {
-          const r = await fetch('/api/print', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/pdf' },
-            body: new Blob([d], { type: 'application/pdf' }),
-          });
-          let j = null;
-          try { j = await r.json(); } catch (e) {  }
-          if (!r.ok || (j && j.ok === false)) {
-            throw new Error((j && (j.error || j.msg))
-              || t('请求失败 ({status})', { status: r.status }));
+          toast(t('正在准备打印…'), 2000);
+          const res = await window.pdfDesktop.printPdf(d);
+          if (res && res.ok === false && !res.cancelled) {
+            toast(t('打印失败：') + (res.error || ''), 3200);
           }
-          toast(t('已用系统默认阅读器打开，按 Ctrl+P 打印'), 3200);
         } catch (e) {
-          toast(t('打开打印失败：') + errText(e), 2800);
+          toast(t('打印失败：') + errText(e), 2800);
         }
         return;
       }

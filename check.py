@@ -9,7 +9,7 @@ STATIC = os.path.join(BASE, "static")
 FILES = ["geom.js", "core.js", "annot.js", "edit.js", "batch.js", "tabs.js",
          "update.js", "textedit.js", "input.js", "boxannot.js", "swatches.js",
          "formlayer.js", "formcreate.js", "autosave.js", "savepolicy.js",
-         "natobj.js", "sign.js", "verify.js", "app.js"]
+         "natobj.js", "sign.js", "verify.js", "print.js", "app.js"]
 
 NODE_CANDIDATES = sorted(
     glob.glob(os.path.join(os.path.expanduser("~"), ".workbuddy", "binaries",
@@ -244,6 +244,11 @@ def main():
 
     html = open(os.path.join(STATIC, "index.html"), encoding="utf-8").read()
     html_ids = set(re.findall(r'id="([^"]+)"', html))
+    for extra_html in sorted(glob.glob(os.path.join(STATIC, "*.html"))):
+        if os.path.basename(extra_html) == "index.html":
+            continue
+        with open(extra_html, encoding="utf-8") as fp:
+            html_ids |= set(re.findall(r'id="([^"]+)"', fp.read()))
     for f in FILES:
         used_ids = set()
         for block in re.findall(r'cacheEls\(\[(.*?)\]\)', srcs[f], re.S):

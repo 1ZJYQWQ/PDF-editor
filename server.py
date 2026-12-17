@@ -104,10 +104,8 @@ CHUNK = 64 * 1024
 MAX_BODY = 8 * 1024 * 1024
 MAX_IMAGE_BODY = 24 * 1024 * 1024
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
-MAX_PRINT_BODY = 128 * 1024 * 1024
 MAX_STAGE_BODY = 128 * 1024 * 1024
 MAX_UPLOAD_BODY = 128 * 1024 * 1024
-PRINT_KEEP_SEC = 24 * 3600
 
 _annot_lock = threading.Lock()
 _edit_lock = threading.Lock()
@@ -1012,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
 
             ctype = (self.headers.get("Content-Type") or "")
             ctype = ctype.split(";")[0].strip().lower()
-            if route in ("/api/print", "/api/upload", "/api/import-docx"):
+            if route in ("/api/upload", "/api/import-docx"):
                 ok = ctype in ("", "application/pdf", "application/octet-stream",
                                "application/vnd.openxmlformats-officedocument"
                                ".wordprocessingml.document")
@@ -1169,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/table/drop_row", "/api/table/insert_row",
                          "/api/new", "/api/allow", "/api/image",
                          "/api/split", "/api/merge", "/api/replace_page",
-                         "/api/print", "/api/docx",
+                         "/api/docx",
                          "/api/stamp", "/api/crop", "/api/normalize",
                          "/api/unlock", "/api/upload", "/api/import-docx",
                          "/api/autosave", "/api/draft", "/api/draft/clear",
@@ -1182,7 +1180,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/api/image":
             limit = MAX_IMAGE_BODY
-        elif route in ("/api/print", "/api/upload", "/api/import-docx"):
+        elif route in ("/api/upload", "/api/import-docx"):
             limit = MAX_UPLOAD_BODY
         else:
             limit = MAX_BODY
@@ -1191,8 +1189,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(413, "请求体过大或为空")
 
         raw = self.rfile.read(length)
-        if route == "/api/print":
-            return self._post_print(raw)
         if route == "/api/upload":
             return self._post_upload(raw)
         if route == "/api/import-docx":
@@ -1379,33 +1375,6 @@ class Handler(BaseHTTPRequestHandler):
             "missing": result.get("missing", ""),
             "notes": result.get("notes", []),
         })
-
-    def _post_print(self, raw):
-        if not raw:
-            return self.send_error_json(400, "没有收到 PDF 数据")
-        if not raw.startswith(b"%PDF-"):
-            return self.send_error_json(400, "这不是 PDF 数据")
-        if len(raw) > MAX_PRINT_BODY:
-            return self.send_error_json(413, "文件太大，无法打印")
-        try:
-            fd, path = tempfile.mkstemp(prefix="pdfviewer-print-", suffix=".pdf")
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-        except OSError as exc:
-            return self.send_error_json(500, f"写临时文件失败: {exc}")
-
-        if os.environ.get("PDFVIEWER_PRINT_NOOPEN") == "1":
-            return self.send_json({"ok": True, "path": path, "opened": False})
-        try:
-            if sys.platform == "win32":
-                os.startfile(path)
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", path])
-            else:
-                subprocess.Popen(["xdg-open", path])
-        except Exception as exc:
-            return self.send_error_json(500, f"无法打开系统阅读器: {exc}")
-        self.send_json({"ok": True, "path": path, "opened": True})
 
     def _post_edits(self, payload):
         did = payload.get("docId")
@@ -3695,26 +3664,6 @@ def clean_stage_orphans():
             continue
     return n
 
-def clean_print_temp():
-    tmp = tempfile.gettempdir()
-    limit = time.time() - PRINT_KEEP_SEC
-    n = 0
-    try:
-        names = os.listdir(tmp)
-    except OSError:
-        return 0
-    for name in names:
-        if not (name.startswith("pdfviewer-print-") and name.endswith(".pdf")):
-            continue
-        fp = os.path.join(tmp, name)
-        try:
-            if os.path.isfile(fp) and os.path.getmtime(fp) < limit:
-                os.remove(fp)
-                n += 1
-        except OSError:
-            continue
-    return n
-
 def main():
     global SCAN_DIRS, PORT, EXPORT_DIR, EDIT_DIR, ANNOT_DIR, STAGE_DIR
     global IMAGE_DIR, AUTOSAVE_DIR
@@ -3785,10 +3734,6 @@ def main():
     dropped = clean_stage_orphans()
     if dropped:
         print("已清理 %d 个过期预览暂存文件" % dropped)
-
-    old_prints = clean_print_temp()
-    if old_prints:
-        print("已清理 %d 个过期打印副本" % old_prints)
 
     SCAN_DIRS = [os.path.realpath(d) for d in (args.dir or default_dirs())
                  if os.path.isdir(d)]

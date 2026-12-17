@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>打印</title>
+<style>
+  /* 这页只在 Electron 的隐藏打印窗口里加载：PDF 逐页画成图，每页占一张纸。
+     纸张尺寸不写死（打印机默认纸可能是 A4 也可能是 Letter）：
+     .sheet 用 100vh 撑满当前纸张的可打印区域，图片用 object-fit: contain
+     按比例缩放居中 —— 选什么纸都不会被裁掉。 */
+  @page { margin: 0; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sheet {
+    width: 100%;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    page-break-after: always;
+    break-after: page;
+  }
+  .sheet:last-child { page-break-after: auto; break-after: auto; }
+  .sheet img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  #status { font: 14px/1.6 system-ui, sans-serif; color: #444; padding: 24px; }
+</style>
+</head>
+<body>
+<div id="status">正在准备打印…</div>
+<div id="sheets"></div>
+<script type="module" src="/static/print.js"></script>
+</body>
+</html>

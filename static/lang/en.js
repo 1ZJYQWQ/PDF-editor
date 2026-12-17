@@ -780,8 +780,8 @@ export default {
   '复制 / 粘贴 / 原地复制': 'Copy / paste / duplicate',
   '打开这个面板': 'Open this panel',
 
-  '已用系统默认阅读器打开，按 Ctrl+P 打印':
-    'Opened in your default PDF reader — press Ctrl+P there to print',
+  '正在准备打印…': 'Preparing to print…',
+  '打印失败：': 'Printing failed: ',
   '打开打印失败：': 'Could not open for printing: ',
   '打印不含涂黑 / 替换。要带上它们，请先点对应的「并另存为…」':
     'Printing does not include redaction or text replacement. Use the matching "Save as…" button first.',

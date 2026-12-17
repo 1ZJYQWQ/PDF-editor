@@ -11,7 +11,8 @@
 - **修复**：选区蓝底过高、原位替换叠字、CropBox 偏移、重排后段落被拆碎、Word 表头跨页重复等
 - **安全**：本机服务加入 Host / Origin / 请求头校验，只收 PDF，解压有上限
 
-四个包内容相同：Electron / 浏览器 × 安装 / 免安装。覆盖安装即可，数据在 `%APPDATA%\PDFViewer` 不动；扩展需在 `chrome://extensions` 重新加载。
+四个安装包内容相同：Electron / 浏览器 × 安装 / 免安装。覆盖安装即可，数据在 `%APPDATA%\PDFViewer` 不动。
+浏览器扩展单独在 `PDFViewer-extension-0.3.0.zip`：解压后在 `chrome://extensions` 开启开发者模式 →「加载已解压的扩展程序」；已装旧版的重载即可。
 
 ## English
 
@@ -24,4 +25,5 @@
 - **Fixes**: selection highlight height, overlapping text after replacement, CropBox offset, paragraphs split after reflow, repeating Word table headers, and more
 - **Security**: Host / Origin / header checks on the local server; PDF only; decompression limits
 
-Same build in all four packages: Electron / browser, installer / portable. Install over the old version; data in `%APPDATA%\PDFViewer` is untouched; reload the extension in `chrome://extensions`.
+Same build in all four installers: Electron / browser, installer / portable. Install over the old version; data in `%APPDATA%\PDFViewer` is untouched.
+The browser extension ships separately as `PDFViewer-extension-0.3.0.zip`: unzip it, then in `chrome://extensions` enable Developer mode → "Load unpacked"; reload if you already had an older version.

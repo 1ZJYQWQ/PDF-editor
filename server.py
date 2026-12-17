@@ -2954,11 +2954,37 @@ class Handler(BaseHTTPRequestHandler):
                             real, out_path, page, para, text,
                             orig_text=orig, page_text=page_text, cell=cell)
                     except ValueError as exc2:
-                        if cell is not None or "放不下" not in str(exc2):
-                            raise
-                        result = pdfreflow.apply_paragraph_flow(
-                            real, out_path, page, para, text,
-                            orig_text=orig, page_text=page_text)
+                        if cell is None:
+                            if "放不下" not in str(exc2):
+                                raise
+                            result = pdfreflow.apply_paragraph_flow(
+                                real, out_path, page, para, text,
+                                orig_text=orig, page_text=page_text)
+                        else:
+                            if "放不下" not in str(exc2):
+                                raise
+                            shrunk = None
+                            last_exc = exc2
+                            for sc in (0.9, 0.8, 0.7, 0.6):
+                                try:
+                                    result = pdfreflow.apply_paragraph_edit(
+                                        real, out_path, page, para, text,
+                                        orig_text=orig, page_text=page_text,
+                                        cell=cell, size_scale=sc)
+                                    shrunk = sc
+                                    break
+                                except ValueError as exc3:
+                                    last_exc = exc3
+                                    if "放不下" not in str(exc3):
+                                        raise
+                            if shrunk is None:
+                                raise ValueError(
+                                    "这一格放不下：自动把字号缩到 60%% 仍差一点。\n%s"
+                                    % last_exc)
+                            result["shrunk"] = shrunk
+                            print("[reflow] 单元格放不下，字号缩到 %.0f%% 后成功：%s"
+                                  % (shrunk * 100, text[:20]),
+                                  file=sys.stderr, flush=True)
         except ValueError as exc:
             try:
                 if os.path.exists(out_path):
@@ -3009,6 +3035,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Reflow-Last-Page", str(result.get("last_page") or page))
         self.send_header("X-Reflow-Mapped", str(result.get("mapped_chars") or 0))
         self.send_header("X-Reflow-Mode", str(result.get("mode") or mode))
+        if result.get("shrunk"):
+            self.send_header("X-Reflow-Shrink", str(result["shrunk"]))
         if result.get("max_drift") is not None:
             self.send_header("X-Reflow-Drift", str(result["max_drift"]))
         if repair_why:

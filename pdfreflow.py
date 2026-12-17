@@ -70,7 +70,8 @@ def load_page_model(path, page_no=1):
     resources = doc.resolve(doc.inherited(pref, "Resources"))
     ip = ContentStreamInterpreter(doc, resources)
     ip.run(content)
-    rows, paras = build_page_model(ip.glyphs, rules=page_rules(content))
+    rows, paras = build_page_model(ip.glyphs, rules=page_rules(content),
+                                       rule_boxes=table_rules(content))
     return doc, pref, content, ip, rows, paras
 
 def char_of(ip):
@@ -1227,7 +1228,7 @@ def _cell_as_para(p, cl):
     return pseudo
 
 def _prepare_edit(src_path, page_no, para_index, new_text,
-                  orig_text=None, page_text=None, cell=None):
+                  orig_text=None, page_text=None, cell=None, size_scale=1.0):
     doc, pref, content, ip, rows, paras = load_page_model(src_path, page_no)
     if not (0 <= para_index < len(paras)):
         raise ValueError("段落下标超出范围：%d（本页共 %d 段）"
@@ -1307,7 +1308,7 @@ def _prepare_edit(src_path, page_no, para_index, new_text,
                 extra_map = merged
                 map_source = "aligned-page"
 
-    size = p["size"]
+    size = p["size"] * (size_scale or 1.0)
     first_x = p["rows"][0]["x0"]
     cont_x = min(r["x0"] for r in p["rows"])
     if p.get("_force_right"):
@@ -1319,6 +1320,8 @@ def _prepare_edit(src_path, page_no, para_index, new_text,
     gap = p["gap"] or (rows[0]["y"] - rows[1]["y"] if len(rows) > 1 else size * 1.6)
     if gap <= 0:
         gap = size * 1.4
+    if p.get("_cell") and size_scale and size_scale != 1.0:
+        gap = gap * size_scale
 
     rev = _rev_map(fi)
     miss = {c for c in new_text
@@ -1364,9 +1367,10 @@ def _prepare_edit(src_path, page_no, para_index, new_text,
 
 def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
                          bottom_limit=24.0, orig_text=None, page_text=None,
-                         cell=None):
+                         cell=None, size_scale=1.0):
     ctx = _prepare_edit(src_path, page_no, para_index, new_text,
-                        orig_text=orig_text, page_text=page_text, cell=cell)
+                        orig_text=orig_text, page_text=page_text, cell=cell,
+                        size_scale=size_scale)
     doc, pref, content, ip = ctx["doc"], ctx["pref"], ctx["content"], ctx["ip"]
     rows, p, code_bytes = ctx["rows"], ctx["p"], ctx["code_bytes"]
     size, lines, gap = ctx["size"], ctx["lines"], ctx["gap"]
@@ -1503,6 +1507,7 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
         "mapped_chars": len(extra_map),
         "map_conflicts": conflicts,
         "fallback_chars": "".join(sorted(miss)),
+        "size_scale": round(size_scale, 3),
     }
 
 def apply_paragraph_repair(src_path, out_path, page_no, para_index, new_text,
@@ -1700,7 +1705,8 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
             ipk = ContentStreamInterpreter(
                 doc, doc.resolve(doc.inherited(pref_k, "Resources")))
             ipk.run(c)
-            rows_k, paras_k = build_page_model(ipk.glyphs, rules=page_rules(c))
+            rows_k, paras_k = build_page_model(ipk.glyphs, rules=page_rules(c),
+                                                rule_boxes=table_rules(c))
             m = {"ref": pref_k, "content": c, "ip": ipk,
                  "rows": rows_k, "paras": paras_k}
         m["row_para"] = _row_para_map(m.get("paras"))

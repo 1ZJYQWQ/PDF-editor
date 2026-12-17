@@ -153,12 +153,22 @@ def table_cells(p, gap_ratio=2.0, min_gap=6.0, tol=5.0):
                     if g.x0 >= cx - tol:
                         ci = i
                 buckets[ci].append(g)
+        table_right = p.get("right", 0.0)
+        rb = p.get("rule_boxes") or []
+        if rb:
+            ty0 = min(grows[-1]["y"] for _ in [0]) - 4.0
+            ty1 = max(r["y"] for r in grows) + max(grows[0]["size"], 10.0) + 4.0
+            xs1 = [m["x1"] for m in rb if ty0 <= m["y"] <= ty1]
+            if xs1:
+                table_right = max(table_right, max(xs1))
+
+        band_cells = []
         for ci, gs in enumerate(buckets):
             if not gs:
                 continue
             gs = sorted(gs, key=lambda g: (-round(g.y0, 2), g.x0))
-            right = cols[ci + 1] if ci + 1 < len(cols) else p["right"]
-            cells.append({
+            right = cols[ci + 1] if ci + 1 < len(cols) else table_right
+            band_cells.append({
                 "row": first,
                 "gid": gid,
                 "col": ci,
@@ -171,10 +181,27 @@ def table_cells(p, gap_ratio=2.0, min_gap=6.0, tol=5.0):
                 "rows": grows,
                 "glyphs": gs,
             })
+
+        merged_b = []
+        for c in band_cells:
+            if merged_b:
+                a = merged_b[-1]
+                gap = c["x0"] - a["x1"]
+                if gap < max(2.0, (a["size"] or 10.0) * 0.45):
+                    a["glyphs"] = sorted(a["glyphs"] + c["glyphs"],
+                                         key=lambda g: (-round(g.y0, 2), g.x0))
+                    a["x0"] = min(a["x0"], c["x0"])
+                    a["x1"] = max(a["x1"], c["x1"])
+                    a["y0"] = min(a["y0"], c["y0"])
+                    a["y1"] = max(a["y1"], c["y1"])
+                    a["right"] = c["right"]
+                    continue
+            merged_b.append(c)
+        cells.extend(merged_b)
     return cells, cols
 
 def build_page_model(glyphs, gap_min=12.0, indent_tol=3.0, gap_tol=0.25,
-                     rules=None, bands=None):
+                     rules=None, bands=None, rule_boxes=None):
     if bands is None:
         bands = split_columns(glyphs, gap_min=gap_min)
     band_rows = [build_rows(b) for b in bands]
@@ -207,7 +234,11 @@ def build_page_model(glyphs, gap_min=12.0, indent_tol=3.0, gap_tol=0.25,
 
     gaps = [rs[i]["y"] - rs[i + 1]["y"] for rs in band_rows for i in range(len(rs) - 1)]
     body_gap = statistics.median(gaps) if gaps else 0.0
-    return rows, _finalize_paras(paras, body_gap, rules=rules)
+    paras = _finalize_paras(paras, body_gap, rules=rules)
+    if rule_boxes:
+        for p_ in paras:
+            p_["rule_boxes"] = rule_boxes
+    return rows, paras
 
 def _finalize_paras(paras, body_gap, rules=None):
     for p in paras:

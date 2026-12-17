@@ -9,7 +9,7 @@ STATIC = os.path.join(BASE, "static")
 FILES = ["geom.js", "core.js", "annot.js", "edit.js", "batch.js", "tabs.js",
          "update.js", "textedit.js", "input.js", "boxannot.js", "swatches.js",
          "formlayer.js", "formcreate.js", "autosave.js", "savepolicy.js",
-         "natobj.js", "sign.js", "verify.js", "print.js", "app.js"]
+         "natobj.js", "sign.js", "verify.js", "print.js", "darkmode.js", "app.js"]
 
 NODE_CANDIDATES = sorted(
     glob.glob(os.path.join(os.path.expanduser("~"), ".workbuddy", "binaries",

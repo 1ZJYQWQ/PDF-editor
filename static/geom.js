@@ -1,18 +1,57 @@
-export function screenToNorm(clientX, clientY, left, top, rw, rh) {
-  return {
-    x: (clientX - left) / (rw || 1),
-    y: (clientY - top) / (rh || 1),
-    w: 0, h: 0,
-  };
+export function normRot(rot) {
+  return ((Number(rot) || 0) % 360 + 360) % 360;
 }
 
-export function normToScreen(nx, ny, nw, nh, rw, rh) {
+export function screenToNorm(clientX, clientY, left, top, rw, rh, rot = 0) {
+  const sx = (clientX - left) / (rw || 1);
+  const sy = (clientY - top) / (rh || 1);
+  const r = normRot(rot);
+  if (r === 90) return { x: sy, y: 1 - sx, w: 0, h: 0 };
+  if (r === 180) return { x: 1 - sx, y: 1 - sy, w: 0, h: 0 };
+  if (r === 270) return { x: 1 - sy, y: sx, w: 0, h: 0 };
+  return { x: sx, y: sy, w: 0, h: 0 };
+}
+
+export function normToScreen(nx, ny, nw, nh, rw, rh, rot = 0) {
+  const r = normRot(rot);
+  if (r === 90) {
+    return {
+      left: (1 - ny - nh) * rw,
+      top: nx * rh,
+      width: nh * rw,
+      height: nw * rh,
+    };
+  }
+  if (r === 180) {
+    return {
+      left: (1 - nx - nw) * rw,
+      top: (1 - ny - nh) * rh,
+      width: nw * rw,
+      height: nh * rh,
+    };
+  }
+  if (r === 270) {
+    return {
+      left: ny * rw,
+      top: (1 - nx - nw) * rh,
+      width: nh * rw,
+      height: nw * rh,
+    };
+  }
   return {
     left: nx * rw,
     top: ny * rh,
     width: nw * rw,
     height: nh * rh,
   };
+}
+
+export function normRectFromScreen(x, y, w, h, rot = 0) {
+  const r = normRot(rot);
+  if (r === 90) return { x: y, y: 1 - x - w, w: h, h: w };
+  if (r === 180) return { x: 1 - x - w, y: 1 - y - h, w, h };
+  if (r === 270) return { x: 1 - y - h, y: x, w: h, h: w };
+  return { x, y, w, h };
 }
 
 export function normToPdf(nx, ny, nw, nh, pw, ph) {
@@ -128,11 +167,16 @@ export function nativePayloadOf(ops) {
   return [...out.values()];
 }
 
-export function dragDeltaToPdf(dxScreen, dyScreen, rw, rh, pw, ph) {
-  return {
-    dx: (dxScreen / (rw || 1)) * pw,
-    dy: -(dyScreen / (rh || 1)) * ph,
-  };
+export function dragDeltaToPdf(dxScreen, dyScreen, rw, rh, pw, ph, rot = 0) {
+  const sx = dxScreen / (rw || 1);
+  const sy = dyScreen / (rh || 1);
+  const r = normRot(rot);
+
+  let nx = sx, ny = sy;
+  if (r === 90) { nx = sy; ny = -sx; }
+  else if (r === 180) { nx = -sx; ny = -sy; }
+  else if (r === 270) { nx = -sy; ny = sx; }
+  return { dx: nx * pw, dy: -ny * ph };
 }
 
 export function movedPosition(orig, d) {
@@ -194,6 +238,54 @@ export function resizedRect(orig, corner, d, keepRatio = false) {
     if (!north) y = orig.y + orig.h - MIN;
   }
   return { x, y, w, h };
+}
+
+export function resizedTextBox(orig, boxPdf, corner, d, minSize = 4) {
+  if (!boxPdf || !(boxPdf.w > 0) || !(boxPdf.h > 0)) return null;
+  const east = corner.indexOf('e') >= 0;
+  const north = corner.indexOf('n') >= 0;
+
+  const growW = east ? d.dx : -d.dx;
+  const growH = north ? d.dy : -d.dy;
+  let kw = 1 + growW / boxPdf.w;
+  let kh = 1 + growH / boxPdf.h;
+  const minK = Math.max(0.01, (minSize || 1) / (orig.size || 12));
+
+  if (!(kw > 0)) kw = minK;
+  if (!(kh > 0)) kh = minK;
+
+  const k = Math.max(minK, Math.abs(kw - 1) >= Math.abs(kh - 1) ? kw : kh);
+  const size = Math.max(minSize, (orig.size || 12) * k);
+  const realScale = size / (orig.size || 12);
+  const rx = boxPdf.w * realScale;
+  const ry = boxPdf.h * realScale;
+
+  const nx0 = east ? boxPdf.x : boxPdf.x + boxPdf.w - rx;
+  const ny0 = north ? boxPdf.y : boxPdf.y + boxPdf.h - ry;
+  return {
+    x: orig.x + (nx0 - boxPdf.x),
+    y: orig.y + (ny0 - boxPdf.y),
+    size,
+  };
+}
+
+export function movedLineEndpoint(orig, which, d) {
+  if (which === 'b') {
+    return { x: orig.x, y: orig.y, x2: orig.x2 + d.dx, y2: orig.y2 + d.dy };
+  }
+  return { x: orig.x + d.dx, y: orig.y + d.dy, x2: orig.x2, y2: orig.y2 };
+}
+
+export function lineEndScreen(recW, recH, pageW, pageH, x, y, x2, y2, rot = 0) {
+  const rotN = normRot(rot);
+  const a = pdfToNorm(x, y, 0, 0, pageW, pageH);
+  const b = pdfToNorm(x2, y2, 0, 0, pageW, pageH);
+  const sa = normToScreen(a.x, a.y, 0, 0, recW, recH, rotN);
+  const sb = normToScreen(b.x, b.y, 0, 0, recW, recH, rotN);
+  return [
+    { x: sa.left, y: sa.top },
+    { x: sb.left, y: sb.top },
+  ];
 }
 
 export function makeTextBoxAuto(el) {

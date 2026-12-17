@@ -50,6 +50,8 @@ body.dark {
   --bg-toolbar: #1f1f23;
   --bg-panel: #1f1f23;
   --bg-canvas-area: #101012;
+
+  --bg-page: #1b1c20;
   --bg-hover: #2a2a30;
   --bg-active: #35353d;
   --bg-input: #2a2a30;
@@ -2366,10 +2368,13 @@ body.dark .nat-bar { background: #3f3f47; }
 .ed-handle-nw, .ed-handle-se { cursor: nwse-resize; }
 .ed-handle-ne, .ed-handle-sw { cursor: nesw-resize; }
 
+.ed-handle-a, .ed-handle-b { border-radius: 50%; cursor: move; }
+
 .page.blank {
   background: #ffffff;
   border: 1px dashed var(--border-strong);
 }
+body.dark .page.blank { background: #1b1c20; }
 
 body.edit-mode .page { cursor: crosshair; }
 body.edit-mode .page .text-layer { pointer-events: none; }

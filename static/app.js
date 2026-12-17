@@ -25,7 +25,7 @@ import {
   insertTableRow, insertImageFile, currentPdfBytes, replaceCount,
   isSelected, setSelection, toggleSelection, clearSelection, selectedObjects,
   objectBox, alignDeltas, distributeDeltas, applyDeltas, getLastEditTick,
-  commitEditHistory, pageOrder, movePageTo, downloadServerFile,
+  commitEditHistory, pageOrder, movePageTo, downloadServerFile, normToScreen,
 } from '/static/edit.js';
 import { beginInlineEdit, closeInlineEdit, isInlineEditing }
   from '/static/textedit.js';
@@ -36,9 +36,12 @@ import {
   resetNative, opFor, hideBar,
 } from '/static/natobj.js';
 
-import { dragDeltaToPdf, movedPosition, resizedRect, wrapText, paginateText } from '/static/geom.js';
+import { dragDeltaToPdf, movedPosition, resizedRect, resizedTextBox,
+         movedLineEndpoint, wrapText, paginateText } from '/static/geom.js';
 
 import { initBatchUI } from '/static/batch.js';
+
+import { applySmartDarkCanvas } from '/static/darkmode.js';
 
 import { paintFormLayer, resetFormState, setCreatedProvider,
          getSeenNames } from '/static/formlayer.js';
@@ -263,7 +266,7 @@ const SHORTCUT_GROUPS = [
       ['W', '适合宽度'],
       ['2', '单页 / 双页'],
       ['R', '旋转页面'],
-      ['D', '反色'],
+      ['D', '深色模式'],
       ['S', '侧栏'],
       ['H', '回到主页'],
     ],
@@ -1176,6 +1179,7 @@ async function renderPage(rec) {
   const pdf = state.pdf;
   const scale = state.scale;
   const rotation = state.rotation;
+  const dark = !!state.invert;
   const queue = state.renderQueue;
   const stale = () => state.pdf !== pdf;
   const abort = () => { rec.rendering = false; queue.delete(rec.num); };
@@ -1221,6 +1225,8 @@ async function renderPage(rec) {
     await task.promise;
     rec.task = null;
     if (stale()) { abort(); return; }
+
+    if (dark) applySmartDarkCanvas(canvas, ctx);
 
     const textContent = await page.getTextContent();
     if (stale()) { abort(); return; }
@@ -1448,10 +1454,30 @@ function rotate() {
   toast(t('旋转 {rotation}°', { rotation: state.rotation }), 1200);
 }
 
+async function refreshDarkPages() {
+  const recs = state.pages.filter(r => r.rendered || r.rendering);
+  for (const rec of recs) {
+    if (rec.task) { try { rec.task.cancel(); } catch (e) {  } rec.task = null; }
+    rec.rendered = false;
+    rec.rendering = false;
+  }
+  for (const rec of recs) {
+
+    while (state.renderQueue.size >= 3) {
+      await new Promise(res => setTimeout(res, 40));
+    }
+    if (!state.pages.includes(rec)) continue;
+    renderPage(rec);
+  }
+}
+
 function toggleInvert() {
   state.invert = !state.invert;
   document.body.classList.toggle('dark', state.invert);
   els.btnDark.classList.toggle('on', state.invert);
+
+  refreshDarkPages();
+  buildThumbs();
 }
 
 async function applyViewMode(mode, silent = false) {
@@ -1816,11 +1842,13 @@ async function renderThumb(num) {
     canvas.style.width = '100%';
     canvas.style.height = 'auto';
 
+    const tctx = canvas.getContext('2d', { alpha: false });
     await page.render({
-      canvasContext: canvas.getContext('2d', { alpha: false }),
+      canvasContext: tctx,
       viewport: vp,
       transform: os !== 1 ? [os, 0, 0, os, 0, 0] : null,
     }).promise;
+    if (state.invert) applySmartDarkCanvas(canvas, tctx);
 
     thumbCache.set(num, true);
     if (!btn.isConnected) return true;
@@ -2374,11 +2402,17 @@ function objectScreenRect(o, rec) {
   const r = rec.wrap.getBoundingClientRect();
   const ps = pageSize(o.page);
   if (!(ps.width > 0) || !(ps.height > 0)) return null;
+
+  const nx = b.x0 / ps.width;
+  const ny = 1 - b.y1 / ps.height;
+  const nw = b.w / ps.width;
+  const nh = b.h / ps.height;
+  const s = normToScreen(rec, nx, ny, nw, nh);
   return {
-    left: r.left + (b.x0 / ps.width) * r.width,
-    right: r.left + (b.x1 / ps.width) * r.width,
-    top: r.top + (1 - b.y1 / ps.height) * r.height,
-    bottom: r.top + (1 - b.y0 / ps.height) * r.height,
+    left: r.left + s.left,
+    right: r.left + s.left + s.width,
+    top: r.top + s.top,
+    bottom: r.top + s.top + s.height,
   };
 }
 
@@ -2466,23 +2500,21 @@ function showObjBar(rec, obj) {
 
   const r = rec.wrap.getBoundingClientRect();
 
-  let p = null;
-  if (multi) {
-    const boxes = selectedObjects()
-      .filter(o => o.page === obj.page)
-      .map(o => objectBox(o)).filter(Boolean);
-    if (boxes.length) {
-      const x0 = Math.min(...boxes.map(b => b.x0));
-      const x1 = Math.max(...boxes.map(b => b.x1));
-      const y1 = Math.max(...boxes.map(b => b.y1));
-      p = pdfToNorm(obj.page, (x0 + x1) / 2, y1, 0, 0);
-    }
+  const boxes = (multi ? selectedObjects() : [obj])
+    .filter(o => o.page === obj.page)
+    .map(o => objectBox(o)).filter(Boolean);
+  const ps = pageSize(obj.page);
+  let anchorLeft = r.left, anchorTop = r.top;
+  if (boxes.length && ps.width > 0 && ps.height > 0) {
+    const x0 = Math.min(...boxes.map(b => b.x0));
+    const x1 = Math.max(...boxes.map(b => b.x1));
+    const y0 = Math.min(...boxes.map(b => b.y0));
+    const y1 = Math.max(...boxes.map(b => b.y1));
+    const sb = normToScreen(rec, x0 / ps.width, 1 - y1 / ps.height,
+                            (x1 - x0) / ps.width, (y1 - y0) / ps.height);
+    anchorLeft = r.left + sb.left + sb.width / 2;
+    anchorTop = r.top + sb.top;
   }
-  if (!p) {
-    p = pdfToNorm(obj.page, obj.x, obj.y, obj.w || 0, obj.h || 0);
-  }
-  const anchorLeft = r.left + p.x * r.width;
-  const anchorTop = r.top + p.y * r.height;
 
   const vr = els.viewer.getBoundingClientRect();
   const sx = els.viewer.scrollLeft;
@@ -2573,17 +2605,32 @@ function onEditMouseDown(e) {
     e.preventDefault();
     const hr = hrec.wrap.getBoundingClientRect();
     const hps = pageSize(hrec.num);
+    let orig, box = null;
+    if (obj.kind === 'line') {
+      orig = { x: obj.x, y: obj.y, x2: obj.x2, y2: obj.y2 };
+    } else if (obj.kind === 'text') {
+      const b = obj._box;
+      if (!b || !(b.w > 0) || !(b.h > 0)) return;
+      box = { x: b.x * hps.width, y: hps.height * (1 - b.y - b.h),
+              w: b.w * hps.width, h: b.h * hps.height };
+      orig = { x: obj.x, y: obj.y, size: obj.size || 12 };
+    } else {
+      orig = { x: obj.x, y: obj.y, w: obj.w, h: obj.h };
+    }
     resizeState = {
       id: obj.id,
+      kind: obj.kind,
       rec: hrec,
       corner: handle.dataset.corner,
       startX: e.clientX,
       startY: e.clientY,
-      orig: { x: obj.x, y: obj.y, w: obj.w, h: obj.h },
+      orig,
+      box,
       rw: hr.width,
       rh: hr.height,
       pw: hps.width,
       ph: hps.height,
+      rot: state.rotation || 0,
     };
     hideObjBar();
     return;
@@ -2712,7 +2759,7 @@ function dragMoveObject(e) {
     hideObjBar();
   }
 
-  const d = dragDeltaToPdf(dxs, dys, st.rw, st.rh, st.pw, st.ph);
+  const d = dragDeltaToPdf(dxs, dys, st.rw, st.rh, st.pw, st.ph, state.rotation || 0);
 
   for (const g of st.group) {
     updateObject(g.id, movedPosition(
@@ -2738,7 +2785,21 @@ function dragResizeObject(e) {
   const st = resizeState;
   const dxs = e.clientX - st.startX;
   const dys = e.clientY - st.startY;
-  const d = dragDeltaToPdf(dxs, dys, st.rw, st.rh, st.pw, st.ph);
+
+  const d = dragDeltaToPdf(dxs, dys, st.rw, st.rh, st.pw, st.ph,
+                           st.rot != null ? st.rot : (state.rotation || 0));
+
+  if (st.kind === 'line') {
+
+    updateObject(st.id, movedLineEndpoint(st.orig, st.corner, d));
+    return;
+  }
+  if (st.kind === 'text') {
+
+    const next = resizedTextBox(st.orig, st.box, st.corner, d);
+    if (next) updateObject(st.id, next);
+    return;
+  }
 
   const lock = editState.keepRatio || e.shiftKey;
   updateObject(st.id, resizedRect(st.orig, st.corner, d, lock));
@@ -3211,6 +3272,10 @@ async function applyStagePreview(res) {
   }
   if (res.pages > 1) msg += t('，跨 {pages} 页续排', { pages: res.pages });
   if (res.newPages > 0) msg += t('，新增 {newPages} 页', { newPages: res.newPages });
+  if (res.shrunk) {
+
+    msg += t('（这一格放不下，已自动缩小到 {pct}% 字号）', { pct: Math.round(res.shrunk * 100) });
+  }
   if (!repaired) {
 
     msg += t('　（这段改动较大，已重排）');

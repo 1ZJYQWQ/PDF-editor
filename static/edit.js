@@ -16,6 +16,8 @@ import {
   payloadObjects,
   hasAnyEdit,
   makeTextBoxAuto,
+  normRectFromScreen,
+  lineEndScreen,
 } from '/static/geom.js';
 
 import { annotationsToPdfItems } from '/static/annot.js';
@@ -215,37 +217,15 @@ export function pageSize(pageNum) {
 
 export function screenToNorm(rec, clientX, clientY) {
   const r = rec.wrap.getBoundingClientRect();
-  return gScreenToNorm(clientX, clientY, r.left, r.top, r.width, r.height);
+
+  return gScreenToNorm(clientX, clientY, r.left, r.top, r.width, r.height,
+                       state.rotation || 0);
 }
 
 export function normToScreen(rec, nx, ny, nw, nh) {
   const r = rec.wrap.getBoundingClientRect();
-  const rot = ((state.rotation || 0) % 360 + 360) % 360;
-  if (rot === 90) {
-    return {
-      left: (1 - ny - nh) * r.width,
-      top: nx * r.height,
-      width: nh * r.width,
-      height: nw * r.height,
-    };
-  }
-  if (rot === 180) {
-    return {
-      left: (1 - nx - nw) * r.width,
-      top: (1 - ny - nh) * r.height,
-      width: nw * r.width,
-      height: nh * r.height,
-    };
-  }
-  if (rot === 270) {
-    return {
-      left: ny * r.width,
-      top: (1 - nx - nw) * r.height,
-      width: nh * r.width,
-      height: nw * r.height,
-    };
-  }
-  return gNormToScreen(nx, ny, nw, nh, r.width, r.height);
+
+  return gNormToScreen(nx, ny, nw, nh, r.width, r.height, state.rotation || 0);
 }
 
 export function normToPdf(pageNum, nx, ny, nw, nh) {
@@ -632,12 +612,13 @@ function measureTextBox(obj, el, rec) {
     obj._box = null;
     return;
   }
-  obj._box = {
-    x: (b.left - r.left) / r.width,
-    y: (b.top - r.top) / r.height,
-    w: b.width / r.width,
-    h: b.height / r.height,
-  };
+
+  obj._box = normRectFromScreen(
+    (b.left - r.left) / r.width,
+    (b.top - r.top) / r.height,
+    b.width / r.width,
+    b.height / r.height,
+    state.rotation || 0);
 }
 
 function textBaselineOffset(fontSize, lineHeight) {
@@ -742,25 +723,44 @@ function renderObjectEl(obj, rec, isTemp = false) {
 }
 
 const RESIZABLE_KINDS = new Set(['rect', 'ellipse', 'whiteout', 'redact',
-                                 'replace', 'image']);
+                                 'replace', 'image', 'text', 'line']);
 
 function renderResizeHandles(layer, obj, rec) {
-  const p = obj._norm || pdfToNorm(obj.page, obj.x, obj.y, obj.w, obj.h);
-  const s = normToScreen(rec, p.x, p.y, p.w, p.h);
-  const corners = [
-    ['nw', s.left, s.top],
-    ['ne', s.left + s.width, s.top],
-    ['sw', s.left, s.top + s.height],
-    ['se', s.left + s.width, s.top + s.height],
-  ];
-  for (const [name, cx, cy] of corners) {
+  const r = rec.wrap.getBoundingClientRect();
+  const ps = pageSize(obj.page);
+  const add = (name, cx, cy, extraCls) => {
     const hd = document.createElement('div');
-    hd.className = 'ed-handle ed-handle-' + name;
+    hd.className = 'ed-handle ed-handle-' + name + (extraCls ? ' ' + extraCls : '');
     hd.dataset.id = obj.id;
     hd.dataset.corner = name;
     hd.style.left = cx + 'px';
     hd.style.top = cy + 'px';
     layer.appendChild(hd);
+  };
+
+  if (obj.kind === 'line') {
+    const ends = lineEndScreen(r.width, r.height, ps.width, ps.height,
+                               obj.x, obj.y, obj.x2, obj.y2,
+                               state.rotation || 0);
+    add('a', ends[0].x, ends[0].y, 'ed-handle-end');
+    add('b', ends[1].x, ends[1].y, 'ed-handle-end');
+    return;
+  }
+
+  const p = obj.kind === 'text'
+    ? obj._box
+    : (obj._norm || pdfToNorm(obj.page, obj.x, obj.y, obj.w, obj.h));
+  if (!p) return;
+
+  const pts = [
+    ['nw', p.x, p.y],
+    ['ne', p.x + p.w, p.y],
+    ['sw', p.x, p.y + p.h],
+    ['se', p.x + p.w, p.y + p.h],
+  ];
+  for (const [name, nx, ny] of pts) {
+    const sp = normToScreen(rec, nx, ny, 0, 0);
+    add(name, sp.left, sp.top, '');
   }
 }
 
@@ -772,19 +772,20 @@ function renderLineEl(obj, rec, isTemp) {
     'overflow:visible;pointer-events:none';
 
   const r = rec.wrap.getBoundingClientRect();
-  const w = r.width || 1, h = r.height || 1;
 
   const n1 = obj._norm ? { x: obj._norm.x, y: obj._norm.y }
     : pdfToNorm(obj.page, obj.x, obj.y, 0, 0);
   const n2 = obj._norm
     ? { x: obj._norm.x2, y: obj._norm.y2 }
     : pdfToNorm(obj.page, obj.x2, obj.y2, 0, 0);
+  const s1 = normToScreen(rec, n1.x, n1.y, 0, 0);
+  const s2 = normToScreen(rec, n2.x, n2.y, 0, 0);
 
   const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-  line.setAttribute('x1', n1.x * w);
-  line.setAttribute('y1', n1.y * h);
-  line.setAttribute('x2', n2.x * w);
-  line.setAttribute('y2', n2.y * h);
+  line.setAttribute('x1', s1.left);
+  line.setAttribute('y1', s1.top);
+  line.setAttribute('x2', s2.left);
+  line.setAttribute('y2', s2.top);
   line.setAttribute('stroke', obj.color || '#000000');
   line.setAttribute('stroke-width', String(obj.lineWidth || 1.5));
   line.setAttribute('stroke-linecap', 'round');
@@ -802,18 +803,13 @@ function hexWithAlpha(hex, alpha) {
 }
 
 export function makeRectObject(rec, pageNum, start, end, kind, opts = {}) {
-  const r = rec.wrap.getBoundingClientRect();
-  const w = r.width || 1, h = r.height || 1;
 
-  const left = Math.min(start.x, end.x);
-  const top = Math.min(start.y, end.y);
-  const width = Math.abs(end.x - start.x);
-  const height = Math.abs(end.y - start.y);
-
-  const nx = (left - r.left) / w;
-  const ny = (top - r.top) / h;
-  const nw = width / w;
-  const nh = height / h;
+  const a = screenToNorm(rec, start.x, start.y);
+  const b = screenToNorm(rec, end.x, end.y);
+  const nx = Math.min(a.x, b.x);
+  const ny = Math.min(a.y, b.y);
+  const nw = Math.abs(b.x - a.x);
+  const nh = Math.abs(b.y - a.y);
 
   const pdf = normToPdf(pageNum, nx, ny, nw, nh);
   return {
@@ -831,20 +827,17 @@ export function makeRectObject(rec, pageNum, start, end, kind, opts = {}) {
 }
 
 export function makeLineObject(rec, pageNum, start, end, opts = {}) {
-  const r = rec.wrap.getBoundingClientRect();
-  const w = r.width || 1, h = r.height || 1;
-
-  const n1 = { x: (start.x - r.left) / w, y: (start.y - r.top) / h };
-  const n2 = { x: (end.x - r.left) / w, y: (end.y - r.top) / h };
-
-  const { width, height } = pageSize(pageNum);
+  const n1 = screenToNorm(rec, start.x, start.y);
+  const n2 = screenToNorm(rec, end.x, end.y);
+  const p1 = normToPdf(pageNum, n1.x, n1.y, 0, 0);
+  const p2 = normToPdf(pageNum, n2.x, n2.y, 0, 0);
   return {
     page: pageNum,
     kind: 'line',
-    x: n1.x * width,
-    y: height * (1 - n1.y),
-    x2: n2.x * width,
-    y2: height * (1 - n2.y),
+    x: p1.x,
+    y: p1.y,
+    x2: p2.x,
+    y2: p2.y,
     w: 0, h: 0,
     color: opts.color || '#000000',
     lineWidth: opts.lineWidth || 1.5,
@@ -930,10 +923,9 @@ export async function insertImageFile(file, at) {
 }
 
 export function hitTest(rec, clientX, clientY) {
-  const r = rec.wrap.getBoundingClientRect();
-  const nx = (clientX - r.left) / (r.width || 1);
-  const ny = (clientY - r.top) / (r.height || 1);
-  return hitTestNorm(editState.objects, rec.num, nx, ny, pageSize);
+
+  const n = screenToNorm(rec, clientX, clientY);
+  return hitTestNorm(editState.objects, rec.num, n.x, n.y, pageSize);
 }
 
 export function effectiveOrder() {
@@ -2078,6 +2070,7 @@ export async function reflowParagraph(page, para, text, orig, pageText, cell) {
       try { why = decodeURIComponent(whyRaw); } catch (e) { why = whyRaw; }
     }
     const drift = parseFloat(r.headers.get('X-Reflow-Drift') || '');
+    const shrunk = parseFloat(r.headers.get('X-Reflow-Shrink') || '');
     return {
       stageId: sid,
       stagePath: spath,
@@ -2086,6 +2079,8 @@ export async function reflowParagraph(page, para, text, orig, pageText, cell) {
       mode,
       why,
       drift: Number.isFinite(drift) ? drift : null,
+
+      shrunk: Number.isFinite(shrunk) ? shrunk : null,
       pages: parseInt(r.headers.get('X-Reflow-Pages') || '1', 10) || 1,
       newPages: parseInt(r.headers.get('X-Reflow-New-Pages') || '0', 10) || 0,
       fallback: fb,

@@ -58,7 +58,8 @@ export default {
   '已缩放': 'Resized',
   '旋转 {rotation}°': 'Rotated {rotation}°',
   '顺时针旋转 (R)': 'Rotate clockwise (R)',
-  '反转颜色 (D)': 'Invert colors (D)',
+  '深色模式 (D)': 'Dark mode (D)',
+  '深色模式': 'Dark mode',
   '适应宽度 (W)': 'Fit width (W)',
   '缩小 (Ctrl -)': 'Zoom out (Ctrl -)',
   '放大 (Ctrl +)': 'Zoom in (Ctrl +)',
@@ -782,6 +783,8 @@ export default {
 
   '正在准备打印…': 'Preparing to print…',
   '打印失败：': 'Printing failed: ',
+  '（这一格放不下，已自动缩小到 {pct}% 字号）':
+    ' (did not fit; font scaled down to {pct}%)',
   '打开打印失败：': 'Could not open for printing: ',
   '打印不含涂黑 / 替换。要带上它们，请先点对应的「并另存为…」':
     'Printing does not include redaction or text replacement. Use the matching "Save as…" button first.',

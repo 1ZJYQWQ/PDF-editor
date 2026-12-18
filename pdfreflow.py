@@ -5,7 +5,8 @@ import struct
 from pdfedit import (NeedPassword, build_cjk_font,
                      _attach_font_resource, Ref)
 from pdfredact import (PDFDocument, ContentStreamInterpreter,
-                       read_page_content, _rewrite_text, PARA_MARK_KEY)
+                       read_page_content, _rewrite_text, PARA_MARK_KEY,
+                       CELL_RIGHT_KEY)
 from pdfpara import build_rows, build_page_model, table_cells
 
 FALLBACK_ALIAS = "CJKfloor"
@@ -15,9 +16,11 @@ _GRAPHIC_OP = re.compile(rb"\b(?:Do|re|sh|BI)\b|(?<![A-Za-z])[mlc](?![A-Za-z])")
 _BT_BLOCK = re.compile(rb"\bBT\b(.*?)\bET\b", re.S)
 
 _PARA_BDC = b"/Span <</" + PARA_MARK_KEY.encode("ascii") + b" %d>> BDC"
+_PARA_BDC_R = (b"/Span <</" + PARA_MARK_KEY.encode("ascii") + b" %d /"
+               + CELL_RIGHT_KEY.encode("ascii") + b" %s>> BDC")
 _PARA_MARK_BLOCK = re.compile(
     rb"/Span\s*<<\s*/" + PARA_MARK_KEY.encode("ascii") +
-    rb"\s+(\d+)\s*>>\s*BDC\b.*?\bEMC\b", re.S)
+    rb"\s+(\d+)[^>]*>>\s*BDC\b.*?\bEMC\b", re.S)
 
 def strip_para_marks(data, only=None):
     if b"/" + PARA_MARK_KEY.encode("ascii") not in data:
@@ -201,6 +204,8 @@ def measured_glyphs(rows, ch, size, tol=0.6):
                 continue
             if i + 1 < len(gs):
                 adv = gs[i + 1].x0 - g.x0
+                if adv > max(size * 2.5, 1.0):
+                    adv = g.x1 - g.x0
             else:
                 adv = g.x1 - g.x0
             if adv <= 0:
@@ -418,7 +423,11 @@ def grouped_ops(groups):
                 if cur is not None:
                     out.append(b"EMC")
             if mark is not None:
-                out.append(_PARA_BDC % int(mark))
+                if isinstance(mark, tuple):
+                    out.append(_PARA_BDC_R % (int(mark[0]),
+                                              _fmt_num(float(mark[1])).encode("ascii")))
+                else:
+                    out.append(_PARA_BDC % int(mark))
             out.append(b"BT")
             cur = mark
             opened = True
@@ -448,6 +457,39 @@ def _row_items(rows, code_bytes, dy=0.0, alias_map=None):
             items.append((g.x0, g.y0 + dy, a,
                           g.y1 - g.y0, _hex(g.code, code_bytes.get(g.font_alias, 1))))
     return items
+
+def _split_row_by_cell(rows, code_bytes, dy=0.0, alias_map=None):
+    out = []
+    cur_cr, buf = None, []
+    for r in rows:
+        for g in r["g"]:
+            cr = getattr(g, "cell_right", None)
+            if buf and cr != cur_cr:
+                out.append((cur_cr, buf))
+                buf = []
+            cur_cr = cr
+            a = alias_map.get(g.font_alias, g.font_alias) if alias_map else g.font_alias
+            buf.append((g.x0, g.y0 + dy, a, g.y1 - g.y0,
+                        _hex(g.code, code_bytes.get(g.font_alias, 1))))
+    if buf:
+        out.append((cur_cr, buf))
+    return out
+
+def _cell_text_lines(cl, ch):
+    gs = sorted(cl.get("glyphs") or [], key=lambda g: (-round(g.y0, 1), g.x0))
+    lines, buf, line_y = [], [], None
+    for g in gs:
+        if line_y is None or abs(g.y0 - line_y) <= 1.5:
+            if line_y is None:
+                line_y = g.y0
+            buf.append(ch(g))
+        else:
+            lines.append("".join(buf))
+            buf = [ch(g)]
+            line_y = g.y0
+    if buf:
+        lines.append("".join(buf))
+    return lines or [""]
 
 _NUM = r'[-+]?(?:\d+\.?\d*|\.\d+)'
 _RE_RECT = re.compile(
@@ -535,6 +577,86 @@ def drop_rules(content, ys, tol=1.0):
         last = e0
     out.append(text[last:])
     return "".join(out).encode("latin-1")
+
+def _cut_rects(content, x_lo, x_hi, y_lo=None, y_hi=None,
+               only_vertical=False, min_len=0.5):
+    text = content.decode("latin-1")
+    masked = _mask_strings(text)
+    events = []
+    for m in _QS_RE.finditer(masked):
+        events.append((m.start(), "q" if m.group(1) == "q" else "Q", m))
+    for m in _CTM_RE.finditer(masked):
+        events.append((m.start(), "cm",
+                       tuple(float(m.group(i)) for i in range(1, 7))))
+    for m in _RE_RECT.finditer(masked):
+        events.append((m.start(), "re", m))
+    events.sort(key=lambda e: e[0])
+
+    edits = []
+    removed = 0
+    stack = []
+    ctm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    for _pos, kind, payload in events:
+        if kind == "q":
+            stack.append(ctm)
+            continue
+        if kind == "Q":
+            if stack:
+                ctm = stack.pop()
+            continue
+        if kind == "cm":
+            ctm = _mat_mul(ctm, payload)
+            continue
+        if abs(ctm[1]) > 1e-9 or abs(ctm[2]) > 1e-9:
+            continue
+        m = payload
+        sp = _op_span(text, m.end())
+        if not sp or sp[2] not in _PAINT_OPS:
+            continue
+        if _next_op(text, m.end()) in ("W", "W*", "n", ""):
+            continue
+        a, b, c, d = (float(m.group(i)) for i in range(1, 5))
+        (px0, py0) = _map_pt(ctm, a, b)
+        (px1, py1) = _map_pt(ctm, a + c, b + d)
+        bx0, bx1 = min(px0, px1), max(px0, px1)
+        by0, by1 = min(py0, py1), max(py0, py1)
+        if only_vertical and not ((bx1 - bx0) < 1.5 and (by1 - by0) > 1.5):
+            continue
+        cx = (bx0 + bx1) / 2.0
+        if cx < x_lo - 1.0 or cx > x_hi + 1.0:
+            continue
+        c0 = by0 if y_lo is None else max(by0, y_lo)
+        c1 = by1 if y_hi is None else min(by1, y_hi)
+        if c1 <= c0 + 1e-6:
+            continue
+        keeps = []
+        if by0 < c0 - 1e-6:
+            keeps.append((by0, c0))
+        if by1 > c1 + 1e-6:
+            keeps.append((c1, by1))
+        removed += 1
+        d3 = ctm[3] or 1e-9
+        def _ly(py):
+            return (py - ctm[5]) / d3
+        segs = []
+        for (p0, p1) in keeps:
+            l0, l1 = sorted((_ly(p0), _ly(p1)))
+            if abs(l1 - l0) * abs(d3) < min_len:
+                continue
+            segs.append("%s %s %s %s re" % (_fmt_num(a), _fmt_num(l0),
+                                            _fmt_num(c), _fmt_num(l1 - l0)))
+        rep = (" ".join(segs) + " " + sp[2]) if segs else "n"
+        edits.append((m.start(), sp[1], rep))
+
+    if not edits:
+        return content, 0
+    out, last = [], 0
+    for s0, e0, rep in edits:
+        out.append(text[last:s0])
+        out.append(rep)
+        last = e0
+    out.append(text[last:])
+    return "".join(out).encode("latin-1"), removed
 
 def h_lines(content, x0, x1, tol=2.0):
     return [m["y"] for m in table_rules(content)
@@ -1058,9 +1180,11 @@ def insert_table_row(src_path, out_path, page_no, para_index, gid,
             dy = -height
             moved_rows += 1
         pi = row_para.get(id(r), para_index)
-        groups.append((pi + 1, _row_items([r], code_bytes, dy=dy)))
+        for (cr, its) in _split_row_by_cell([r], code_bytes, dy=dy):
+            groups.append((((pi + 1, cr) if cr is not None else (pi + 1)), its))
         if id(r) in hit_ids:
-            groups.append((pi + 1, _row_items([r], code_bytes, dy=copy_dy)))
+            for (cr, its) in _split_row_by_cell([r], code_bytes, dy=copy_dy):
+                groups.append((((pi + 1, cr) if cr is not None else (pi + 1)), its))
     ops = grouped_ops(groups)
 
     page = doc.resolve(pref)
@@ -1153,7 +1277,8 @@ def delete_table_row(src_path, out_path, page_no, para_index, gid,
             dy = height
             moved_rows += 1
         pi = row_para.get(id(r), para_index)
-        groups.append((pi + 1, _row_items([r], code_bytes, dy=dy)))
+        for (cr, its) in _split_row_by_cell([r], code_bytes, dy=dy):
+            groups.append((((pi + 1, cr) if cr is not None else (pi + 1)), its))
     ops = grouped_ops(groups)
 
     page = doc.resolve(pref)
@@ -1224,31 +1349,25 @@ def _cell_as_para(p, cl):
         "_table_x1": p.get("right", cl["right"]),
         "_table_y0": p.get("bottom", cl["y0"]),
         "_table_y1": p.get("top", cl["y1"]),
+        "_cell_gid": cl.get("gid"),
+        "_cell_mark_right": cl.get("mark_right"),
     })
     return pseudo
 
 def _prepare_edit(src_path, page_no, para_index, new_text,
-                  orig_text=None, page_text=None, cell=None, size_scale=1.0):
+                  orig_text=None, page_text=None, cell=None, size_scale=1.0,
+                  merge_right=False):
     doc, pref, content, ip, rows, paras = load_page_model(src_path, page_no)
     if not (0 <= para_index < len(paras)):
         raise ValueError("段落下标超出范围：%d（本页共 %d 段）"
                          % (para_index, len(paras)))
 
     p = paras[para_index]
+    merge_info = None
     if cell is not None:
         _ch = char_of(ip)
-        by_text = []
-        if orig_text:
-            for q in paras:
-                if not q.get("table_like"):
-                    continue
-                cells_q, _ = table_cells(q)
-                for cl in cells_q:
-                    if "".join(_ch(g) for g in cl["glyphs"]) == orig_text:
-                        by_text.append((q, cl))
-        if len(by_text) == 1:
-            want = by_text
-        else:
+        merge_info = None
+        if merge_right:
             want = []
             for q in paras:
                 if not q.get("table_like"):
@@ -1257,17 +1376,87 @@ def _prepare_edit(src_path, page_no, para_index, new_text,
                 hit = [cl for cl in cells_q
                        if cl["row"] == cell[0] and cl["col"] == cell[1]]
                 if hit:
-                    got = "".join(_ch(g) for g in hit[0]["glyphs"])
-                    if not orig_text or got == orig_text:
-                        want = [(q, hit[0])]
+                    want = [(q, hit[0])]
                     break
-            if not want and by_text:
-                by_text.sort(key=lambda z: (abs(z[1]["row"] - cell[0]) +
-                                            abs(z[1]["col"] - cell[1])))
-                want = by_text[:1]
+        else:
+            by_text = []
+            if orig_text:
+                for q in paras:
+                    if not q.get("table_like"):
+                        continue
+                    cells_q, _ = table_cells(q)
+                    for cl in cells_q:
+                        if "".join(_ch(g) for g in cl["glyphs"]) == orig_text:
+                            by_text.append((q, cl))
+            if len(by_text) == 1:
+                want = by_text
+            else:
+                want = []
+                for q in paras:
+                    if not q.get("table_like"):
+                        continue
+                    cells_q, _ = table_cells(q)
+                    hit = [cl for cl in cells_q
+                           if cl["row"] == cell[0] and cl["col"] == cell[1]]
+                    if hit:
+                        got = "".join(_ch(g) for g in hit[0]["glyphs"])
+                        if not orig_text or got == orig_text:
+                            want = [(q, hit[0])]
+                        break
+                if not want and by_text:
+                    by_text.sort(key=lambda z: (abs(z[1]["row"] - cell[0]) +
+                                                abs(z[1]["col"] - cell[1])))
+                    want = by_text[:1]
         if not want:
             raise ValueError("没找到这个单元格（表格结构可能已变化）。")
-        p = _cell_as_para(want[0][0], want[0][1])
+        q_tbl, cl_base = want[0]
+        if merge_right:
+            cells_q, _ = table_cells(q_tbl)
+            right_cells = sorted(
+                [cl for cl in cells_q
+                 if cl.get("gid") == cl_base.get("gid")
+                 and cl["x0"] > cl_base["x0"] + 1.0],
+                key=lambda cl: cl["x0"])
+            if not right_cells:
+                raise ValueError("这一行右边没有可合并的单元格。")
+            nb = right_cells[0]
+            rows_u, seen_r = [], set()
+            for rr in list(cl_base.get("rows") or []) + list(nb.get("rows") or []):
+                if id(rr) not in seen_r:
+                    seen_r.add(id(rr))
+                    rows_u.append(rr)
+            rows_u.sort(key=lambda rr: -rr["y"])
+            allg = list(cl_base["glyphs"]) + list(nb["glyphs"])
+            box = {"top": max(g.y1 for g in allg),
+                   "bottom": min(g.y0 for g in allg)}
+            up_r, lo_r, _hh = _row_band(content, box)
+            if up_r is not None and lo_r is not None:
+                y_lo_m, y_hi_m = lo_r["y"], up_r["y"]
+            else:
+                sz = max(cl_base.get("size") or 0.0, nb.get("size") or 0.0) or 10.0
+                y_lo_m, y_hi_m = box["bottom"] - sz, box["top"] + sz
+            merge_info = {
+                "x_lo": cl_base["x1"] - 1.5,
+                "x_hi": nb["x0"] + 3.0,
+                "y_lo": y_lo_m,
+                "y_hi": y_hi_m,
+            }
+            merged = dict(cl_base)
+            merged.update({
+                "x0": min(cl_base["x0"], nb["x0"]),
+                "x1": max(cl_base["x1"], nb["x1"]),
+                "y0": min(cl_base["y0"], nb["y0"]),
+                "y1": max(cl_base["y1"], nb["y1"]),
+                "right": max(cl_base["right"], nb["right"]),
+                "size": (max(cl_base.get("size") or 0.0, nb.get("size") or 0.0)
+                         or cl_base.get("size")),
+                "rows": rows_u,
+                "glyphs": allg,
+                "mark_right": None,
+            })
+            cl_base = merged
+        p = _cell_as_para(q_tbl, cl_base)
+        p["_merge_info"] = merge_info
     elif p.get("table_like"):
         raise ValueError(
             "这块是多列/表格区域（最多 %d 列）。段落重排会按段宽重新折行、"
@@ -1363,14 +1552,235 @@ def _prepare_edit(src_path, page_no, para_index, new_text,
         "extra_map": extra_map, "map_source": map_source,
         "conflicts": conflicts, "floor_alias": floor_alias,
         "shift_x0": shift_x0, "shift_x1": shift_x1,
+        "merge": merge_info,
+    }
+
+def _apply_cell_row_flow(ctx, out_path, page_no, para_index, new_text,
+                         lines, delta, bottom_limit=24.0):
+    from pdfedit import build_pdf, insert_blank_page
+
+    doc, pref, content, ip = ctx["doc"], ctx["pref"], ctx["content"], ctx["ip"]
+    rows, p = ctx["rows"], ctx["p"]
+    code_bytes, size, gap = ctx["code_bytes"], ctx["size"], ctx["gap"]
+    right, alias = ctx["right"], ctx["alias"]
+
+    gid = p.get("_cell_gid")
+    paras = ctx.get("paras") or []
+    q = paras[para_index] if 0 <= para_index < len(paras) else None
+    if not p.get("_cell") or gid is None or q is None or not q.get("table_like"):
+        raise ValueError(
+            "这一格放不下：找不到所属的表格行，无法整行搬到下一页。\n"
+            "请缩短这一格的文字。")
+
+    paras_ys = [r["y"] for r in q["rows"]]
+    q_top, q_bot = max(paras_ys), min(paras_ys)
+    q_size = q.get("size") or size or 10.0
+    pad = max(q_size * 2.5, 20.0)
+    rules_sub = [m for m in table_rules(content)
+                 if q_bot - pad <= m["y"] <= q_top + pad]
+    rules_sub.sort(key=lambda m: -m["y"])
+    if gid < 0 or gid + 1 >= len(rules_sub):
+        raise ValueError(
+            "这一格放不下：表格行线不完整，无法整行搬到下一页。\n"
+            "请缩短这一格的文字。")
+    upper_rule = rules_sub[gid]
+    rules_moving = rules_sub[gid:]
+
+    mb = doc.inherited(pref, "MediaBox")
+    page_w, page_h = 595.32, 842.0
+    if isinstance(mb, list) and len(mb) == 4:
+        page_w = abs(float(mb[2]) - float(mb[0]))
+        page_h = abs(float(mb[3]) - float(mb[1]))
+    new_top = page_h - max(40.0, page_h * 0.05)
+    min_y = max(bottom_limit, page_h * 0.04)
+    block_h = (upper_rule["y"] - rules_moving[-1]["y"]) + delta
+    if new_top - block_h < min_y - 1e-6:
+        raise ValueError(
+            "这一格放不下：整行搬到下一页也放不下（这块要 %.1fpt，新页可用 %.1fpt）。\n"
+            "请缩短这一格的文字。" % (block_h, new_top - min_y))
+    dy_block = new_top - upper_rule["y"]
+
+    def rule_new_y(j):
+        return rules_sub[j]["y"] + dy_block - (delta if j > gid else 0.0)
+
+    tx0 = min(upper_rule["x0"], rules_moving[-1]["x0"]) - 2.0
+    tx1 = max(upper_rule["x1"], rules_moving[-1]["x1"]) + 2.0
+
+    def band_of(y):
+        if y > upper_rule["y"] + 1.5:
+            return None
+        for j in range(gid, len(rules_sub) - 1):
+            if rules_sub[j + 1]["y"] - 1.5 <= y <= rules_sub[j]["y"] + 1.5:
+                return j
+        return None
+
+    own = {id(r) for r in p["rows"]}
+    skip = {id(r) for r in (p.get("_orig_rows") or [])}
+    if p.get("_orig_row") is not None:
+        skip.add(id(p["_orig_row"]))
+    row_para = _row_para_map(ctx.get("paras"))
+
+    def key_of(r, fallback_pi):
+        pi_r = row_para.get(id(r))
+        return (pi_r if pi_r is not None else fallback_pi) + 1
+
+    p1_groups = []
+    for r in rows:
+        if id(r) in own or id(r) in skip:
+            continue
+        if band_of(r["y"]) is not None:
+            continue
+        base = key_of(r, para_index)
+        for (cr, its) in _split_row_by_cell([r], code_bytes, dy=0.0):
+            p1_groups.append((((base, cr) if cr is not None else base), its))
+    p1_ops = grouped_ops(p1_groups)
+
+    killed = {(g.op_index, g.char_index) for g in ip.glyphs}
+    p1_del = _rewrite_text(content, killed, code_bytes)
+    p1_del = strip_empty_text_blocks(p1_del)
+    p1_del = strip_para_marks(p1_del)
+    y_cut = upper_rule["bottom"] - 0.02
+    p1_del, cut_n = _cut_rects(p1_del, x_lo=tx0, x_hi=tx1, y_lo=None, y_hi=y_cut)
+
+    vbars_by_row = {}
+    for j in range(gid, len(rules_sub) - 1):
+        vbars_by_row[j] = _row_vbars(content, rules_sub[j + 1], rules_sub[j])
+    flow_bars_removed = 0
+    mi = ctx.get("merge")
+    if mi and gid in vbars_by_row:
+        before_n = len(vbars_by_row[gid])
+        vbars_by_row[gid] = [
+            b for b in vbars_by_row[gid]
+            if not (mi["x_lo"] - 1.0 <= b[0] + b[1] / 2.0 <= mi["x_hi"] + 1.0)]
+        flow_bars_removed = before_n - len(vbars_by_row[gid])
+
+    border_parts = ["q", "0 g", "0 G"]
+    for j in range(gid, len(rules_sub)):
+        m = rules_sub[j]
+        th = max(m["top"] - m["bottom"], 0.3)
+        border_parts.append("%s %s %s %s re f" % (
+            _fmt_num(m["x0"]), _fmt_num(rule_new_y(j) - th / 2.0),
+            _fmt_num(m["x1"] - m["x0"]), _fmt_num(th)))
+    for j in range(gid, len(rules_sub) - 1):
+        old_top = rules_sub[j]["y"]
+        old_bot = rules_sub[j + 1]["y"]
+        nt, nb_ = rule_new_y(j), rule_new_y(j + 1)
+        for (x, w, y0, h) in vbars_by_row.get(j, []):
+            t_new = nt - (old_top - (y0 + h))
+            b_new = nb_ + (y0 - old_bot)
+            if t_new - b_new > 0.05:
+                border_parts.append("%s %s %s %s re f" % (
+                    _fmt_num(x), _fmt_num(b_new), _fmt_num(w),
+                    _fmt_num(t_new - b_new)))
+    border_parts.append("Q")
+    border_ops = ("\n".join(border_parts) + "\n").encode("latin-1")
+
+    p2_groups = []
+    extra_dy = -delta / 2.0
+    for r in (p.get("_extra_rows") or []):
+        base = para_index + 1
+        for (cr, its) in _split_row_by_cell([r], code_bytes,
+                                            dy=(dy_block + extra_dy)):
+            p2_groups.append((((base, cr) if cr is not None else base), its))
+    for r in rows:
+        if id(r) in own or id(r) in skip:
+            continue
+        j = band_of(r["y"])
+        if j is None:
+            continue
+        dy = (dy_block + extra_dy) if j == gid else (dy_block - delta)
+        base = key_of(r, para_index)
+        for (cr, its) in _split_row_by_cell([r], code_bytes, dy=dy):
+            p2_groups.append((((base, cr) if cr is not None else base), its))
+
+    target_items = []
+    y = p["rows"][0]["y"] + dy_block
+    for li, ln in enumerate(lines):
+        ln_runs = ln["runs"]
+        if li < len(lines) - 1 and ln.get("cut"):
+            ln_runs = justify(ln, right)
+        ln_runs = fit_line({"x": ln["x"], "runs": ln_runs}, right)
+        x = ln["x"]
+        for (chr_, a, code, w, nb, _fb) in ln_runs:
+            if a is None or code is None:
+                x += w
+                continue
+            target_items.append((x, y, a, size, _hex(code, nb)))
+            x += w
+        y -= gap
+    if target_items:
+        p2_groups.append(((para_index + 1, right), target_items))
+
+    p2_ops = border_ops + grouped_ops(p2_groups)
+
+    font_src = _font_resources(doc, pref)
+    used = set()
+    for (_k, its) in p2_groups:
+        for it in its:
+            used.add(it[2])
+    attach = {}
+    for a in used:
+        v = font_src.get(a)
+        if v is None:
+            raise ValueError(
+                "这一格放不下：搬运需要的字体资源缺失，无法整行搬到下一页。\n"
+                "请缩短这一格的文字。")
+        attach[a] = v
+    new_ref = insert_blank_page(doc, page_no, page_w, page_h)
+    if new_ref is None:
+        raise ValueError("这一格放不下：无法新建续页。\n请缩短这一格的文字。")
+    if attach:
+        _attach_font_resource(doc, new_ref, attach)
+    new_page = doc.resolve(new_ref)
+    new_page["Contents"] = [doc.new_obj(({"Length": len(p2_ops)}, p2_ops))]
+
+    page = doc.resolve(pref)
+    old = page.get("Contents")
+    for it_ in (old if isinstance(old, list) else
+                ([old] if old is not None else [])):
+        if isinstance(it_, Ref):
+            doc.objects.pop((int(it_[0]), int(it_[1])), None)
+    page["Contents"] = [
+        doc.new_obj(({"Length": len(p1_del)}, p1_del)),
+        doc.new_obj(({"Length": len(p1_ops)}, p1_ops)),
+    ]
+
+    size_bytes = build_pdf(doc, {}, out_path)
+    return {
+        "ok": True,
+        "size": size_bytes,
+        "page": page_no,
+        "para": para_index,
+        "chars": len([c for c in new_text if c != "\n"]),
+        "lines_before": len(p["rows"]),
+        "lines_after": len(lines),
+        "shift": round(delta, 2),
+        "shifted_rows": 0,
+        "border_shift": {"moved": cut_n, "stretched": 0, "y_bot": None},
+        "pages_affected": 2,
+        "new_pages": 1,
+        "last_page": page_no + 1,
+        "row_flow": {
+            "to_page": page_no + 1,
+            "rows": len(rules_moving) - 1,
+            "block_height": round(block_h, 2),
+        },
+        "font": alias,
+        "map_source": ctx["map_source"],
+        "mapped_chars": len(ctx["extra_map"]),
+        "map_conflicts": ctx["conflicts"],
+        "fallback_chars": "".join(sorted(ctx["miss"])),
+        "removed_bars": flow_bars_removed,
+        "merged": bool(mi),
     }
 
 def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
                          bottom_limit=24.0, orig_text=None, page_text=None,
-                         cell=None, size_scale=1.0):
+                         cell=None, size_scale=1.0,
+                         merge_right=False, row_flow=False):
     ctx = _prepare_edit(src_path, page_no, para_index, new_text,
                         orig_text=orig_text, page_text=page_text, cell=cell,
-                        size_scale=size_scale)
+                        size_scale=size_scale, merge_right=merge_right)
     doc, pref, content, ip = ctx["doc"], ctx["pref"], ctx["content"], ctx["ip"]
     rows, p, code_bytes = ctx["rows"], ctx["p"], ctx["code_bytes"]
     size, lines, gap = ctx["size"], ctx["lines"], ctx["gap"]
@@ -1400,6 +1810,10 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
     lowest = min((r["y"] for r in body_rows), default=bottom_limit)
     avail = lowest - bottom_limit
     if delta > avail + 1e-6:
+        if p.get("_cell") and row_flow:
+            return _apply_cell_row_flow(
+                ctx, out_path, page_no, para_index, new_text, lines, delta,
+                bottom_limit=bottom_limit)
         if p.get("_cell"):
             raise ValueError(
                 "这一格放不下：文字变成 %d 行后，整行要加高 %.1fpt，"
@@ -1419,13 +1833,19 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
     row_para = _row_para_map(ctx.get("paras"))
     groups = []
 
-    def _emit(pi, its):
+    def _emit(pi, its, key=None):
         if its:
-            groups.append(((pi if pi is not None else para_index) + 1, its))
+            if key is None:
+                key = (pi if pi is not None else para_index) + 1
+            groups.append((key, its))
+
+    def _emit_row(base, r, dy):
+        for (cr, its) in _split_row_by_cell([r], code_bytes, dy=dy):
+            _emit(None, its, key=((base, cr) if cr is not None else base))
 
     extra_dy = -delta / 2.0 if p.get("_cell") else 0.0
     for r in (p.get("_extra_rows") or []):
-        _emit(para_index, _row_items([r], code_bytes, dy=extra_dy))
+        _emit_row(para_index + 1, r, extra_dy)
     for r in rows:
         if id(r) in own or id(r) in skip:
             continue
@@ -1438,7 +1858,9 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
             dy = -delta
         else:
             dy = 0.0
-        _emit(row_para.get(id(r)), _row_items([r], code_bytes, dy=dy))
+        pi_r = row_para.get(id(r))
+        base_r = (pi_r if pi_r is not None else para_index) + 1
+        _emit_row(base_r, r, dy)
 
     target_items = []
     y = p["rows"][0]["y"]
@@ -1455,7 +1877,10 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
             target_items.append((x, y, a, size, _hex(code, nb)))
             x += w
         y -= gap
-    _emit(para_index, target_items)
+    if p.get("_cell"):
+        _emit(None, target_items, key=(para_index + 1, p["_force_right"]))
+    else:
+        _emit(para_index, target_items)
 
     ops = grouped_ops(groups)
 
@@ -1474,6 +1899,12 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
     del_content = _rewrite_text(content, killed, code_bytes)
     del_content = strip_empty_text_blocks(del_content)
     del_content = strip_para_marks(del_content)
+    removed_bars = 0
+    mi = ctx.get("merge")
+    if mi and del_content:
+        del_content, removed_bars = _cut_rects(
+            del_content, x_lo=mi["x_lo"], x_hi=mi["x_hi"],
+            y_lo=mi["y_lo"], y_hi=mi["y_hi"], only_vertical=True)
     page = doc.resolve(pref)
     old = page.get("Contents")
     for it_ in (old if isinstance(old, list) else
@@ -1508,7 +1939,51 @@ def apply_paragraph_edit(src_path, out_path, page_no, para_index, new_text,
         "map_conflicts": conflicts,
         "fallback_chars": "".join(sorted(miss)),
         "size_scale": round(size_scale, 3),
+        "removed_bars": removed_bars,
+        "merged": bool(mi),
     }
+
+def merge_table_cells(src_path, out_path, page_no, para_index, gid, col,
+                      bottom_limit=24.0, orig_text=None, page_text=None):
+    doc, pref, content, ip, rows, paras = load_page_model(src_path, page_no)
+    if not (0 <= para_index < len(paras)):
+        raise ValueError("段号超出范围。")
+    p = paras[para_index]
+    if not p.get("table_like"):
+        raise ValueError("这一段不是表格，不能合并单元格。")
+    cells, _cols = table_cells(p)
+    tgt = [cl for cl in cells
+           if cl.get("gid") == gid and cl.get("col") == col]
+    if not tgt:
+        raise ValueError("没找到这个单元格（表格结构可能已变化），请刷新后重试。")
+    a = tgt[0]
+    right_cells = sorted(
+        [cl for cl in cells
+         if cl.get("gid") == gid and cl["x0"] > a["x0"] + 1.0],
+        key=lambda cl: cl["x0"])
+    if not right_cells:
+        raise ValueError("这一行右边没有可合并的单元格。")
+    b = right_cells[0]
+    ch = char_of(ip)
+    ta = "\n".join(_cell_text_lines(a, ch))
+    tb = "\n".join(_cell_text_lines(b, ch))
+    new_text = ta + (" " if ta and tb else "") + tb
+    if not new_text.strip():
+        raise ValueError("两格都没有文字，合并后无法定位边框。")
+
+    res = apply_paragraph_edit(
+        src_path, out_path, page_no, para_index, new_text,
+        bottom_limit=bottom_limit,
+        orig_text=orig_text or new_text, page_text=page_text,
+        cell=(a["row"], a["col"]), merge_right=True, row_flow=True)
+    res["merged"] = {
+        "row": a["row"], "col": a["col"],
+        "x0": round(a["x0"], 2), "x1": round(b["x1"], 2),
+        "right": round(b["right"], 2),
+        "text": new_text,
+        "removed_bars": res.get("removed_bars", 0),
+    }
+    return res
 
 def apply_paragraph_repair(src_path, out_path, page_no, para_index, new_text,
                            orig_text=None, page_text=None, cell=None,
@@ -1563,7 +2038,8 @@ def apply_paragraph_repair(src_path, out_path, page_no, para_index, new_text,
                   if getattr(g, "para_mark", None) is not None}
     mark = old_mark if old_mark is not None else (
         (max(_all_marks) + 1) if _all_marks else 1)
-    ops = grouped_ops([(mark, items)])
+    gmark = (mark, p["_force_right"]) if p.get("_cell") else mark
+    ops = grouped_ops([(gmark, items)])
 
     killed = {(g.op_index, g.char_index) for r in rows for g in r["g"]}
     del_content = _rewrite_text(content, killed, code_bytes)
@@ -1882,12 +2358,14 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
         groups = []
         _pmarks = {}
 
-        def _add(key, its):
+        def _add(key, its, right=None):
             if not its:
                 return
-            if key not in _pmarks:
-                _pmarks[key] = len(_pmarks) + 1
-            groups.append((_pmarks[key], its))
+            pk = (key, right)
+            if pk not in _pmarks:
+                _pmarks[pk] = len(_pmarks) + 1
+            n = _pmarks[pk]
+            groups.append(((n, right) if right is not None else n, its))
 
         def _row_key(it):
             src = it.get("src", pg)
@@ -1897,14 +2375,15 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
             return (src, pi)
 
         for r in fixed:
-            _add((pg, m["row_para"].get(id(r))),
-                 _row_items([r], cb, dy=0.0))
+            for (cr, its) in _split_row_by_cell([r], cb, dy=0.0):
+                _add((pg, m["row_para"].get(id(r))), its, right=cr)
         for (it, yy) in placed:
             if "row" in it:
                 src = it.get("src", pg)
                 if src == pg:
-                    _add(_row_key(it),
-                         _row_items([it["row"]], cb, dy=(yy - it["row"]["y"])))
+                    for (cr, its) in _split_row_by_cell(
+                            [it["row"]], cb, dy=(yy - it["row"]["y"])):
+                        _add(_row_key(it), its, right=cr)
                 else:
                     ms = model_of(src)
                     cbs = {a: fi.code_bytes for a, fi in ms["ip"].fonts.items()}
@@ -1913,9 +2392,10 @@ def apply_paragraph_flow(src_path, out_path, page_no, para_index, new_text,
                         if g.font_alias not in amap:
                             amap[g.font_alias] = _carry_font(
                                 doc, ref, pg, src, g.font_alias, model_of, cache_amap)
-                    _add(_row_key(it),
-                         _row_items([it["row"]], cbs,
-                                    dy=(yy - it["row"]["y"]), alias_map=amap))
+                    for (cr, its) in _split_row_by_cell(
+                            [it["row"]], cbs,
+                            dy=(yy - it["row"]["y"]), alias_map=amap):
+                        _add(_row_key(it), its, right=cr)
             else:
                 ln = it["line"]
                 line_items = []

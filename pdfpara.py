@@ -146,8 +146,13 @@ def table_cells(p, gap_ratio=2.0, min_gap=6.0, tol=5.0):
         grows = gmap[gid]
         first = rows.index(grows[0])
         buckets = [[] for _ in cols]
+        marked = {}
         for r in grows:
             for g in r["g"]:
+                cr = getattr(g, "cell_right", None)
+                if isinstance(cr, (int, float)):
+                    marked.setdefault(float(cr), []).append(g)
+                    continue
                 ci = 0
                 for i, cx in enumerate(cols):
                     if g.x0 >= cx - tol:
@@ -177,6 +182,7 @@ def table_cells(p, gap_ratio=2.0, min_gap=6.0, tol=5.0):
                 "y0": grows[-1]["y"],
                 "y1": grows[0]["y"] + grows[0]["size"],
                 "right": right,
+                "mark_right": None,
                 "size": grows[0]["size"],
                 "rows": grows,
                 "glyphs": gs,
@@ -194,16 +200,89 @@ def table_cells(p, gap_ratio=2.0, min_gap=6.0, tol=5.0):
                     a["x1"] = max(a["x1"], c["x1"])
                     a["y0"] = min(a["y0"], c["y0"])
                     a["y1"] = max(a["y1"], c["y1"])
-                    a["right"] = c["right"]
+                    a["right"] = max(a["right"], c["right"])
                     continue
             merged_b.append(c)
+
+        for cr, gs in marked.items():
+            gs = sorted(gs, key=lambda g: (-round(g.y0, 2), g.x0))
+            ci = 0
+            for i, cx in enumerate(cols):
+                if min(g.x0 for g in gs) >= cx - tol:
+                    ci = i
+            crows = sorted({id(r): r for r in grows
+                            if any(id(g) in {id(x) for x in gs} for g in r["g"])}
+                           .values(), key=lambda r: -r["y"]) or grows
+            sz = max(g.em or 0.0 for g in gs) or grows[0]["size"]
+            merged_b.append({
+                "row": first,
+                "gid": gid,
+                "col": ci,
+                "x0": min(g.x0 for g in gs),
+                "x1": max(g.x1 for g in gs),
+                "y0": min(g.y0 for g in gs),
+                "y1": max(g.y1 for g in gs),
+                "right": max(cr, cols[ci + 1] if ci + 1 < len(cols) else table_right),
+                "mark_right": cr,
+                "size": sz,
+                "rows": crows,
+                "glyphs": gs,
+            })
+        merged_b.sort(key=lambda c: (c["x0"], -c["y1"]))
         cells.extend(merged_b)
     return cells, cols
+
+def _table_zones(rule_boxes):
+    if not rule_boxes:
+        return []
+    groups = []
+    for m in sorted(rule_boxes, key=lambda r: -r["y"]):
+        for g in groups:
+            if abs(g["x0"] - m["x0"]) <= 2.0 and abs(g["x1"] - m["x1"]) <= 2.0:
+                g["ms"].append(m)
+                break
+        else:
+            groups.append({"x0": m["x0"], "x1": m["x1"], "ms": [m]})
+    zones = []
+    for g in groups:
+        ms = sorted(g["ms"], key=lambda m: -m["y"])
+        if len(ms) < 2:
+            continue
+        gaps = [ms[i]["y"] - ms[i + 1]["y"] for i in range(len(ms) - 1)]
+        gap_med = statistics.median(gaps) if gaps else 0.0
+        cur = [ms[0]]
+        for m, gap in zip(ms[1:], gaps):
+            if gap > max(60.0, gap_med * 4.0) and len(cur) >= 2:
+                zones.append((cur[0]["y"], cur[-1]["y"], g["x0"], g["x1"]))
+                cur = [m]
+            else:
+                cur.append(m)
+        if len(cur) >= 2:
+            zones.append((cur[0]["y"], cur[-1]["y"], g["x0"], g["x1"]))
+    return zones
 
 def build_page_model(glyphs, gap_min=12.0, indent_tol=3.0, gap_tol=0.25,
                      rules=None, bands=None, rule_boxes=None):
     if bands is None:
         bands = split_columns(glyphs, gap_min=gap_min)
+        zones = _table_zones(rule_boxes) if len(bands) > 1 else []
+        if zones:
+            zone_bands, used = [], set()
+            for (yhi, ylo, zx0, zx1) in zones:
+                contrib = [i for i, b in enumerate(bands)
+                           if any(ylo - 2.0 <= g.y0 <= yhi + 2.0
+                                  and zx0 - 2.0 <= g.x0 <= zx1 + 2.0 for g in b)]
+                if len(contrib) < 2:
+                    continue
+                zg = [g for i in contrib for g in bands[i]
+                      if ylo - 2.0 <= g.y0 <= yhi + 2.0
+                      and zx0 - 2.0 <= g.x0 <= zx1 + 2.0]
+                if zg:
+                    zone_bands.append(zg)
+                    used.update(id(g) for g in zg)
+            if used:
+                rest = [[g for g in b if id(g) not in used] for b in bands]
+                bands = [b for b in rest if b] + zone_bands
     band_rows = [build_rows(b) for b in bands]
     band_rows = [rs for rs in band_rows if rs]
 
@@ -249,7 +328,14 @@ def _finalize_paras(paras, body_gap, rules=None):
                     if len(p["rows"]) > 1 else body_gap)
         ncol_rows = sum(1 for r in p["rows"] if r.get("cols", 1) > 1)
         p["cols"] = max((r.get("cols", 1) for r in p["rows"]), default=1)
-        p["table_like"] = ncol_rows >= 2 and ncol_rows * 2 >= len(p["rows"])
+        near_rules = 0
+        if rules:
+            _pad = max((p.get("size") or 10.0) * 2.5, 20.0)
+            _ys = [r["y"] for r in p["rows"]]
+            _lo, _hi = min(_ys) - _pad, max(_ys) + _pad
+            near_rules = sum(1 for y in rules if _lo <= y <= _hi)
+        p["table_like"] = bool(ncol_rows >= 2 and (
+            ncol_rows * 2 >= len(p["rows"]) or near_rules >= 2))
         if rules:
             p["rules"] = rules
     return paras

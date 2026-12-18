@@ -291,6 +291,22 @@ export default {
   '删行失败：{v}': 'Could not delete the row: {v}',
   '插入行失败 ({status})': 'Could not insert the row ({status})',
   '插入行失败：{v}': 'Could not insert the row: {v}',
+  '合并右格': 'Merge right',
+  '与右边的单元格合并成一格': 'Merge with the cell on the right',
+  '合并单元格失败 ({status})': 'Could not merge the cells ({status})',
+  '合并单元格失败：{v}': 'Could not merge the cells: {v}',
+  '把这一格和右边的格子合并成一格？\\n\\n': 'Merge this cell with the cell to its right?\\n\\n',
+  '· 两格文字会拼在一起（{left} + {right}），按合并后的整列宽重新排版；\\n':
+    '· Their text is joined ({left} + {right}) and reflowed across the merged width;\\n',
+  '（空）': '(empty)',
+  '· 两格之间的竖分隔线会去掉（上下横线和其它行不动）；\\n':
+    '· The vertical divider between them is removed (other rows and horizontal lines stay);\\n',
+  '· 合并后这一格就是一格，以后双击它改的是整格文字；\\n':
+    '· It becomes a single cell — double-clicking it later edits the whole merged cell;\\n',
+  '· 想反悔请点预览条上的「撤销」。\\n\\n继续吗？':
+    '· To back out, use Undo on the preview bar.\\n\\nContinue?',
+  '已合并单元格': 'Cells merged',
+  '，整行（{rows} 行）已搬到第 {page} 页': ', row(s) moved to page {page} ({rows})',
 
   '正在刷新预览…': 'Refreshing preview…',
   '刷新预览失败：': 'Could not refresh the preview: ',

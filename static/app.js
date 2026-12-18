@@ -22,7 +22,7 @@ import {
   exportPdf, buildExportPayload, pdfToNorm, reflowParagraph, discardStage,
   undoEdit, redoEdit, copySelected, pasteObject, duplicateSelected,
   setStageUndoHandler, setStagePresent, redactCount, dropTableRow,
-  insertTableRow, insertImageFile, currentPdfBytes, replaceCount,
+  insertTableRow, mergeTableCell, insertImageFile, currentPdfBytes, replaceCount,
   isSelected, setSelection, toggleSelection, clearSelection, selectedObjects,
   objectBox, alignDeltas, distributeDeltas, applyDeltas, getLastEditTick,
   commitEditHistory, pageOrder, movePageTo, downloadServerFile, normToScreen,
@@ -3120,12 +3120,19 @@ async function openParaPop(rec, clientX, clientY) {
     }
     flashParaRange(rec, cell,
                    t('第 {v} 行 第 {v2} 列', { v: cell.row + 1, v2: cell.col + 1 }));
+
+    const rightCell = (hit.cells || [])
+      .filter(c => c.row === cell.row && c.x0 > cell.x0 + 1.0)
+      .sort((a, b) => a.x0 - b.x0)[0] || null;
     paraPopInfo = {
       page: rec.num,
       para: hit.index,
       cell: [cell.row, cell.col],
 
       gid: (cell.gid != null ? cell.gid : cell.row),
+
+      col: cell.col,
+      mergeRight: rightCell,
 
       orig: cell.text || null,
       pageText: null,
@@ -3139,6 +3146,10 @@ async function openParaPop(rec, clientX, clientY) {
       els.paraInsertAbove.hidden = false;
 
       els.paraInsertAbove.textContent = cell.row === 0 ? t('加表头') : t('上插一行');
+    }
+    if (els.paraMergeRight) {
+      els.paraMergeRight.hidden = !rightCell;
+      els.paraMergeRight.textContent = t('合并右格');
     }
     if (els.paraPage) els.paraPage.textContent = t('第 {num} 页', { num: rec.num });
     if (els.paraTip) {
@@ -3179,6 +3190,7 @@ async function openParaPop(rec, clientX, clientY) {
   if (els.paraDropRow) els.paraDropRow.hidden = true;
   if (els.paraInsertBelow) els.paraInsertBelow.hidden = true;
   if (els.paraInsertAbove) els.paraInsertAbove.hidden = true;
+  if (els.paraMergeRight) els.paraMergeRight.hidden = true;
   if (els.paraPage) els.paraPage.textContent = t('第 {num} 页', { num: rec.num });
   if (els.paraTip) {
     els.paraTip.textContent =
@@ -3265,18 +3277,25 @@ async function applyStagePreview(res) {
   hideLoading();
 
   const repaired = res.mode === 'repair';
-  let msg = repaired ? t('已替换文字（版面未动）') : t('已更新预览');
+  const merged = !!res.merged;
+  let msg = repaired ? t('已替换文字（版面未动）')
+    : (merged ? t('已合并单元格') : t('已更新预览'));
   if (res.linesBefore != null && res.linesAfter != null &&
       res.linesBefore !== res.linesAfter) {
     msg += t('（{linesBefore} 行 → {linesAfter} 行）', { linesBefore: res.linesBefore, linesAfter: res.linesAfter });
   }
-  if (res.pages > 1) msg += t('，跨 {pages} 页续排', { pages: res.pages });
-  if (res.newPages > 0) msg += t('，新增 {newPages} 页', { newPages: res.newPages });
+  if (res.rowFlow) {
+
+    msg += t('，整行（{rows} 行）已搬到第 {page} 页', { rows: res.rowFlow.rows || 1, page: res.rowFlow.toPage });
+  } else {
+    if (res.pages > 1) msg += t('，跨 {pages} 页续排', { pages: res.pages });
+    if (res.newPages > 0) msg += t('，新增 {newPages} 页', { newPages: res.newPages });
+  }
   if (res.shrunk) {
 
     msg += t('（这一格放不下，已自动缩小到 {pct}% 字号）', { pct: Math.round(res.shrunk * 100) });
   }
-  if (!repaired) {
+  if (!repaired && !merged) {
 
     msg += t('　（这段改动较大，已重排）');
   }
@@ -3384,6 +3403,7 @@ function closeParaPop() {
   if (els.paraDropRow) els.paraDropRow.hidden = true;
   if (els.paraInsertBelow) els.paraInsertBelow.hidden = true;
   if (els.paraInsertAbove) els.paraInsertAbove.hidden = true;
+  if (els.paraMergeRight) els.paraMergeRight.hidden = true;
   paraPopInfo = null;
 }
 
@@ -3435,6 +3455,27 @@ async function confirmDropRow() {
   if (!ok) return;
 
   const res = await dropTableRow(info.page, info.para, info.gid);
+  if (!res) return;
+  closeParaPop();
+  await applyStagePreview(res);
+}
+
+async function confirmMergeRight() {
+  if (!paraPopInfo || paraPopInfo.gid == null || paraPopInfo.mergeRight == null) return;
+  const info = paraPopInfo;
+  const shown = (info.orig || '').trim();
+  const rightTxt = (info.mergeRight.text || '').trim().slice(0, 24);
+  const ok = confirm(
+    t('把这一格和右边的格子合并成一格？\n\n') +
+    t('· 两格文字会拼在一起（{left} + {right}），按合并后的整列宽重新排版；\n',
+      { left: shown ? t('「{text}」', { text: shown.slice(0, 24) }) : t('（空）'),
+        right: t('「{text}」', { text: rightTxt || '…' }) }) +
+    t('· 两格之间的竖分隔线会去掉（上下横线和其它行不动）；\n') +
+    t('· 合并后这一格就是一格，以后双击它改的是整格文字；\n') +
+    t('· 想反悔请点预览条上的「撤销」。\n\n继续吗？'));
+  if (!ok) return;
+  const res = await mergeTableCell(info.page, info.para, info.gid,
+                                   info.col, info.orig);
   if (!res) return;
   closeParaPop();
   await applyStagePreview(res);
@@ -4274,6 +4315,9 @@ function bindToolbar() {
   if (els.paraInsertAbove) {
     els.paraInsertAbove.addEventListener('click', () => confirmInsertRow('above'));
   }
+  if (els.paraMergeRight) {
+    els.paraMergeRight.addEventListener('click', confirmMergeRight);
+  }
   if (els.btnNewPdf) {
     els.btnNewPdf.addEventListener('click', (ev) => openNewPop(ev.currentTarget));
   }
@@ -4825,6 +4869,7 @@ function cacheAllEls() {
     'paraEdit', 'paraText', 'paraTip', 'paraPage', 'paraCount',
     'paraFold', 'spResizer',
     'paraCancel', 'paraOk', 'paraDropRow', 'paraInsertAbove', 'paraInsertBelow',
+    'paraMergeRight',
     'btnNewPdf', 'newPop', 'newSize', 'newPages', 'newLandscape',
     'newOk', 'newCancel',
 

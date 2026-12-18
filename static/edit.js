@@ -2071,6 +2071,9 @@ export async function reflowParagraph(page, para, text, orig, pageText, cell) {
     }
     const drift = parseFloat(r.headers.get('X-Reflow-Drift') || '');
     const shrunk = parseFloat(r.headers.get('X-Reflow-Shrink') || '');
+
+    const movedTo = parseInt(r.headers.get('X-Reflow-Moved-To') || '', 10);
+    const movedRows = parseInt(r.headers.get('X-Reflow-Moved-Rows') || '', 10) || 0;
     return {
       stageId: sid,
       stagePath: spath,
@@ -2081,6 +2084,8 @@ export async function reflowParagraph(page, para, text, orig, pageText, cell) {
       drift: Number.isFinite(drift) ? drift : null,
 
       shrunk: Number.isFinite(shrunk) ? shrunk : null,
+
+      rowFlow: Number.isFinite(movedTo) ? { toPage: movedTo, rows: movedRows } : null,
       pages: parseInt(r.headers.get('X-Reflow-Pages') || '1', 10) || 1,
       newPages: parseInt(r.headers.get('X-Reflow-New-Pages') || '0', 10) || 0,
       fallback: fb,
@@ -2196,6 +2201,71 @@ export async function insertTableRow(page, para, gid, where = 'below') {
     };
   } catch (e) {
     toast(t('插入行失败：{v}', { v: e.message || e }), 5000);
+    return null;
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+  }
+}
+
+export async function mergeTableCell(page, para, gid, col, orig) {
+  if (!state.filePath) {
+    toast(t('请先打开一个文档'), 1600);
+    return null;
+  }
+  const btn = els.paraMergeRight;
+  if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+  try {
+    const r = await fetch('/api/table/merge_cells', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: state.contentPath || state.filePath,
+                             name: state.fileName,
+                             page, para, gid, col,
+                             orig: orig || null,
+                             stage: state.stage.id || null }),
+    });
+    if (!r.ok) {
+      let msg = t('合并单元格失败 ({status})', { status: r.status });
+      try {
+        const j = await r.json();
+        const m2 = errText(j); if (m2) msg = m2;
+      } catch (e) {  }
+      toast(msg, 8000);
+      return null;
+    }
+    const sid = r.headers.get('X-Stage-Id') || '';
+    const rawPath = r.headers.get('X-Stage-Path') || '';
+    let spath = rawPath;
+    if (rawPath) {
+      try { spath = decodeURIComponent(rawPath); } catch (e) { spath = rawPath; }
+    }
+    if (!sid || !spath) {
+      toast(t('服务端没有返回预览位置，无法显示结果'), 6000);
+      return null;
+    }
+    state.stage = { id: sid, path: spath };
+    state.contentPath = spath;
+    try { await r.arrayBuffer(); } catch (e) {  }
+
+    let mergedText = r.headers.get('X-Merge-Text') || '';
+    if (mergedText) { try { mergedText = decodeURIComponent(mergedText); } catch (e) {} }
+    const movedTo = parseInt(r.headers.get('X-Merge-Moved-To') || '', 10);
+    const movedRows = parseInt(r.headers.get('X-Merge-Moved-Rows') || '', 10) || 0;
+    const hasFlow = Number.isFinite(movedTo);
+    return {
+      stageId: sid,
+      stagePath: spath,
+      mode: 'reflow',
+      merged: true,
+      mergedText,
+      linesBefore: parseInt(r.headers.get('X-Merge-Lines-Before') || '', 10) || null,
+      linesAfter: parseInt(r.headers.get('X-Merge-Lines-After') || '', 10) || null,
+      pages: hasFlow ? 2 : 1,
+      newPages: hasFlow ? 1 : 0,
+      rowFlow: hasFlow ? { toPage: movedTo, rows: movedRows } : null,
+    };
+  } catch (e) {
+    toast(t('合并单元格失败：{v}', { v: e.message || e }), 5000);
     return null;
   } finally {
     if (btn) { btn.disabled = false; btn.classList.remove('busy'); }

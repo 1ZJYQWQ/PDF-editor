@@ -1165,6 +1165,7 @@ class Handler(BaseHTTPRequestHandler):
                          "/api/stage", "/api/stage/undo",
                          "/api/find", "/api/replace_all", "/api/redact_terms",
                          "/api/table/drop_row", "/api/table/insert_row",
+                         "/api/table/merge_cells",
                          "/api/new", "/api/allow", "/api/image",
                          "/api/split", "/api/merge", "/api/replace_page",
                          "/api/docx",
@@ -1228,6 +1229,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._post_drop_row(payload)
         if route == "/api/table/insert_row":
             return self._post_insert_row(payload)
+        if route == "/api/table/merge_cells":
+            return self._post_merge_cells(payload)
         if route == "/api/new":
             return self._post_new(payload)
         if route == "/api/allow":
@@ -1684,6 +1687,129 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Stage-Path", urllib.parse.quote(path, safe=""))
         self.send_header("X-New-Pages", str(pages))
         self.send_header("X-New-Name", urllib.parse.quote("未命名", safe=""))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _post_merge_cells(self, payload):
+        src = urllib.parse.unquote(str(payload.get("path") or ""))
+        if not src:
+            return self.send_error_json(400, "缺少 path 参数")
+        if payload.get("overwrite") or payload.get("inPlace"):
+            return self.send_error_json(400, "不允许覆盖原文件：只能另存为新文件")
+
+        try:
+            page = int(payload.get("page") or 1)
+            para = int(payload.get("para") if payload.get("para") is not None else -1)
+            gid = int(payload.get("gid") if payload.get("gid") is not None else -1)
+            col = int(payload.get("col") if payload.get("col") is not None else -1)
+        except (TypeError, ValueError):
+            return self.send_error_json(400, "page / para / gid / col 参数无效")
+        if page < 1 or para < 0 or gid < 0 or col < 0:
+            return self.send_error_json(400, "page / para / gid / col 参数无效")
+
+        stage = payload.get("stage")
+        if stage is not None:
+            if not isinstance(stage, str) or not STAGE_ID_RE.match(stage):
+                return self.send_error_json(400, "stage 参数无效")
+
+        try:
+            if stage:
+                real = stage_file(stage)
+                if not os.path.isfile(real):
+                    return self.send_error_json(
+                        404, "预览会话已失效（暂存文件可能被清理），请重新开始")
+            else:
+                real = os.path.realpath(src)
+                if not os.path.isfile(real):
+                    return self.send_error_json(404, "源文件不存在")
+                if not is_allowed(real):
+                    return self.send_error_json(403, "该文件不在允许的扫描目录内")
+        except OSError:
+            return self.send_error_json(404, "源文件不存在")
+
+        print("[merge-cells] page=%d para=%d gid=%d col=%d stage=%s"
+              % (page, para, gid, col, stage or "-"), file=sys.stderr, flush=True)
+
+        os.makedirs(STAGE_DIR, exist_ok=True)
+        if stage:
+            out_id = stage
+            out_path = os.path.join(STAGE_DIR, stage + ".next.pdf")
+        else:
+            out_id = new_stage_id()
+            out_path = stage_file(out_id)
+
+        hint = payload.get("name")
+        if isinstance(hint, str) and hint.strip():
+            stem_src = hint.strip()
+        else:
+            stem_src = os.path.splitext(os.path.basename(src))[0]
+        base_stem = re.sub(r'[\\/:*?"<>|]', "_", stem_src)[:80] or "文档"
+
+        orig = payload.get("orig")
+        if not isinstance(orig, str):
+            orig = None
+        page_text = payload.get("page_text")
+        if not isinstance(page_text, str):
+            page_text = None
+
+        try:
+            import pdfreflow
+            with _edit_lock:
+                result = pdfreflow.merge_table_cells(
+                    real, out_path, page, para, gid, col,
+                    orig_text=orig, page_text=page_text)
+        except ValueError as exc:
+            try:
+                if os.path.exists(out_path):
+                    os.remove(out_path)
+            except OSError:
+                pass
+            return self.send_error_json(400, str(exc))
+        except Exception as exc:
+            try:
+                if os.path.exists(out_path):
+                    os.remove(out_path)
+            except OSError:
+                pass
+            return self.send_error_json(500, "合并单元格失败: %s" % exc)
+
+        try:
+            with open(out_path, "rb") as fp:
+                body = fp.read()
+        except OSError as exc:
+            return self.send_error_json(500, "读取产物失败: %s" % exc)
+
+        if stage:
+            backup_stage_version(stage)
+            try:
+                os.replace(out_path, stage_file(stage))
+            except OSError as exc:
+                return self.send_error_json(500, "暂存覆盖失败: %s" % exc)
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header(
+            "Content-Disposition",
+            "inline; filename*=UTF-8''" + urllib.parse.quote(
+                "%s-合并单元格.pdf" % base_stem))
+        self.send_header("X-Stage-Id", out_id)
+        self.send_header("X-Stage-Path", urllib.parse.quote(
+            stage_file(out_id), safe=""))
+        self.send_header("X-Merge-Lines-Before", str(result.get("lines_before")))
+        self.send_header("X-Merge-Lines-After", str(result.get("lines_after")))
+        merged = result.get("merged") or {}
+        self.send_header("X-Merge-Text", urllib.parse.quote(
+            str(merged.get("text") or "")[:200], safe=""))
+        self.send_header("X-Merge-Right", str(merged.get("right") or 0))
+        self.send_header("X-Merge-Bars", str(merged.get("removed_bars") or 0))
+        rf = result.get("row_flow")
+        if rf:
+            self.send_header("X-Merge-Moved-To", str(rf.get("to_page") or ""))
+            self.send_header("X-Merge-Moved-Rows", str(rf.get("rows") or 1))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -2952,7 +3078,8 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         result = pdfreflow.apply_paragraph_edit(
                             real, out_path, page, para, text,
-                            orig_text=orig, page_text=page_text, cell=cell)
+                            orig_text=orig, page_text=page_text, cell=cell,
+                            row_flow=(cell is not None))
                     except ValueError as exc2:
                         if cell is None:
                             if "放不下" not in str(exc2):
@@ -2970,7 +3097,8 @@ class Handler(BaseHTTPRequestHandler):
                                     result = pdfreflow.apply_paragraph_edit(
                                         real, out_path, page, para, text,
                                         orig_text=orig, page_text=page_text,
-                                        cell=cell, size_scale=sc)
+                                        cell=cell, size_scale=sc,
+                                        row_flow=True)
                                     shrunk = sc
                                     break
                                 except ValueError as exc3:
@@ -3037,6 +3165,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Reflow-Mode", str(result.get("mode") or mode))
         if result.get("shrunk"):
             self.send_header("X-Reflow-Shrink", str(result["shrunk"]))
+        rf = result.get("row_flow")
+        if rf:
+            self.send_header("X-Reflow-Moved-To", str(rf.get("to_page") or ""))
+            self.send_header("X-Reflow-Moved-Rows", str(rf.get("rows") or 1))
         if result.get("max_drift") is not None:
             self.send_header("X-Reflow-Drift", str(result["max_drift"]))
         if repair_why:
